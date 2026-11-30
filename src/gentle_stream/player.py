@@ -1,8 +1,9 @@
 """Real-time playback: a producer thread renders bars ahead of time and the audio callback only copies samples.
 
-The callback never synthesizes. It pulls from a short queue of rendered bars, applies a smoothed gain (so play,
-pause and volume never click) and records level/spectrum data for the TUI. "Now playing" follows the bar that is
-actually audible, not the one being rendered.
+The callback never synthesizes, and it never runs on the device's real-time thread: a writer thread calls it and
+hands each block to PortAudio (see `_WriterStream`). It pulls from a short queue of rendered bars, applies a
+smoothed gain (so play, pause and volume never click) and records level/spectrum data for the TUI. "Now playing"
+follows the bar that is actually audible, not the one being rendered.
 """
 from __future__ import annotations
 
@@ -44,10 +45,45 @@ def settle(level: np.ndarray, shown: np.ndarray) -> np.ndarray:
     return np.maximum(level, shown - SPECTRUM_FALL) if shown.shape == level.shape else level
 
 
-def _default_stream(**kw):
-    import sounddevice as sd
+class _WriterStream:
+    """A sounddevice output fed by blocking writes from an ordinary thread.
 
-    return sd.OutputStream(**kw)
+    A Python callback would run on the device's real-time I/O thread and wait there for the GIL. When it is late,
+    CoreAudio overloads the whole device ("client timeout"): on an interface that is also the microphone, every
+    application loses input and output until the music pauses. With blocking writes PortAudio's own buffer feeds
+    the device, so a late Python thread costs only a moment of our own silence.
+    """
+
+    def __init__(self, callback, blocksize: int, channels: int, dtype: str, **kw):
+        import sounddevice as sd
+
+        self._stream = sd.OutputStream(blocksize=blocksize, channels=channels, dtype=dtype, **kw)
+        self._callback = callback
+        self._block = np.zeros((blocksize, channels), dtype=dtype)
+        self._stopping = threading.Event()
+        self._writer = threading.Thread(target=self._write, name="gentle-stream-writer", daemon=True)
+
+    def start(self) -> None:
+        self._stream.start()
+        self._writer.start()
+
+    def _write(self) -> None:
+        while not self._stopping.is_set():
+            self._callback(self._block, len(self._block), None, None)
+            self._stream.write(self._block)      # blocks, without the GIL, until the device has room
+
+    def stop(self) -> None:
+        self._stopping.set()
+        if self._writer.is_alive():
+            self._writer.join()
+        self._stream.stop()
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+def _default_stream(**kw):
+    return _WriterStream(**kw)
 
 
 class Player:

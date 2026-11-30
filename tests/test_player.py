@@ -206,3 +206,58 @@ def test_spectrum_bands_are_balanced_from_left_to_right():
     left, right = bands[:24].mean(), bands[24:].mean()
     assert abs(left - right) < 0.08, (left, right)    # pink noise is the reference for music: an even bar
     assert np.abs(np.diff(bands)).mean() < 0.05       # neighbouring columns are similar, no holes or spikes
+
+
+def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(monkeypatch):
+    """A Python callback runs on the device's real-time thread and waits for the GIL there, which stalls the
+    device for every application. The default stream must hand PortAudio no callback and write blocks instead."""
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    opened = []
+
+    class Output:
+        def __init__(self, **kw):
+            self.kw, self.writes, self.events = kw, [], []
+            opened.append(self)
+
+        def start(self):
+            self.events.append("start")
+
+        def write(self, data):
+            self.writes.append(data.copy())
+            time.sleep(0.001)
+
+        def stop(self):
+            self.events.append("stop")
+
+        def close(self):
+            self.events.append("close")
+
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=Output))
+    calls = []
+
+    def callback(outdata, frames, time_info, status):
+        calls.append(frames)
+        outdata[:] = len(calls)
+
+    stream = _default_stream(samplerate=44100, channels=2, dtype="float32", blocksize=64, latency="high",
+                             callback=callback)
+    out, = opened
+    assert out.kw == {"samplerate": 44100, "channels": 2, "dtype": "float32", "blocksize": 64, "latency": "high"}
+    assert out.writes == [] and out.events == []          # nothing plays before start
+    stream.start()
+    deadline = time.monotonic() + 5
+    while len(out.writes) < 3 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    stream.stop()
+    written = len(out.writes)
+    stream.close()
+    time.sleep(0.02)
+    assert written >= 3 and len(out.writes) == written    # stop ends the writes
+    assert out.events == ["start", "stop", "close"]
+    assert set(calls) == {64}
+    for i, block in enumerate(out.writes, start=1):       # each block is what the callback produced, in order
+        assert block.shape == (64, 2) and block.dtype == np.float32 and (block == i).all()
