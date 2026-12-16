@@ -209,6 +209,169 @@ def test_spectrum_bands_are_balanced_from_left_to_right():
     assert np.abs(np.diff(bands)).mean() < 0.05       # neighbouring columns are similar, no holes or spikes
 
 
+@pytest.mark.parametrize("device", [None, 4])
+def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(monkeypatch, device):
+    """A Python callback runs on the device's real-time thread and waits for the GIL there, which stalls the
+    device for every application. The default stream must hand PortAudio no callback and write blocks instead."""
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    opened = []
+
+    class Output:
+        def __init__(self, **kw):
+            self.kw, self.writes, self.events = kw, [], []
+            opened.append(self)
+
+        def start(self):
+            self.events.append("start")
+
+        def write(self, data):
+            self.writes.append(data.copy())
+            time.sleep(0.001)
+
+        def stop(self):
+            self.events.append("stop")
+
+        def close(self):
+            self.events.append("close")
+
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=Output))
+    calls = []
+
+    def callback(outdata, frames, time_info, status):
+        calls.append(frames)
+        outdata[:] = len(calls)
+
+    stream = _default_stream(samplerate=44100, channels=2, dtype="float32", blocksize=64, latency="high",
+                             device=device, callback=callback)
+    out, = opened
+    assert out.kw == {"samplerate": 44100, "channels": 2, "dtype": "float32", "blocksize": 64, "latency": "high",
+                      "device": device}
+    assert out.writes == [] and out.events == []          # nothing plays before start
+    stream.start()
+    deadline = time.monotonic() + 5
+    while len(out.writes) < 3 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    stream.stop()
+    written = len(out.writes)
+    stream.close()
+    time.sleep(0.02)
+    assert written >= 3 and len(out.writes) == written    # stop ends the writes
+    assert out.events == ["start", "stop", "close"]
+    assert set(calls) == {64}
+    for i, block in enumerate(out.writes, start=1):       # each block is what the callback produced, in order
+        assert block.shape == (64, 2) and block.dtype == np.float32 and (block == i).all()
+
+
+@pytest.mark.parametrize("forced", [False, True])
+def test_stop_submits_the_in_flight_block_unless_aborted(monkeypatch, forced):
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    entered, release = threading.Event(), threading.Event()
+    events = []
+
+    def callback(data, *args):
+        data[:] = 7
+        entered.set()
+        release.wait(5)
+
+    def abort():
+        events.append("abort")
+        release.set()
+
+    # Release only once stop has signalled the writer, without racing a sleep against the grace period.
+    join = threading.Thread.join
+
+    def on_join(thread, timeout=None):
+        if not forced and thread.name == "gentle-stream-writer":
+            release.set()
+        return join(thread, timeout)
+
+    output = types.SimpleNamespace(start=lambda: None, write=lambda data: events.append(float(data[0, 0])),
+                                   abort=abort, stop=lambda: events.append("stop"), close=lambda: events.append("close"))
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=lambda **kw: output))
+    monkeypatch.setattr(threading.Thread, "join", on_join)
+    stream = _default_stream(callback=callback, blocksize=64, channels=2, dtype="float32")
+    stream.start()
+    try:
+        assert entered.wait(1)
+        stream.stop()
+    finally:
+        release.set()
+        stream.close()
+    assert events == (["abort", "close"] if forced else [7, "stop", "close"])
+
+
+def test_stop_aborts_a_stalled_write_before_closing(monkeypatch):
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    writing, aborted = threading.Event(), threading.Event()
+    events = []
+
+    def write(data):
+        events.append("write")
+        writing.set()
+        if aborted.wait(2):
+            events.append("unblocked")
+            raise OSError("write cancelled")
+
+    output = types.SimpleNamespace(start=lambda: None, write=write, abort=aborted.set,
+                                   stop=lambda: events.append("stop"), close=lambda: events.append("close"))
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=lambda **kw: output))
+    stream = _default_stream(callback=lambda *args: None, blocksize=64, channels=2, dtype="float32")
+    stream.start()
+    assert writing.wait(1)
+    started = time.monotonic()
+    stream.stop()
+    stream.close()
+    assert time.monotonic() - started < 1
+    assert events == ["write", "unblocked", "close"]
+
+
+def test_close_waits_for_a_write_that_outlives_abort_without_blocking_shutdown(monkeypatch):
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    writing, release, closed = threading.Event(), threading.Event(), threading.Event()
+    events = []
+
+    def write(data):
+        writing.set()
+        release.wait(5)
+        events.append("finished")
+
+    def close():
+        events.append("close")
+        closed.set()
+
+    output = types.SimpleNamespace(start=lambda: None, write=write, abort=lambda: events.append("abort"), close=close)
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=lambda **kw: output))
+    stream = _default_stream(callback=lambda *args: None, blocksize=64, channels=2, dtype="float32")
+    stream.start()
+    try:
+        assert writing.wait(1)
+        stream.stop()
+        stream.close()
+        stream.close()
+        assert events == ["abort"]
+    finally:
+        release.set()
+    assert closed.wait(1)
+    stream.close()
+    assert events == ["abort", "finished", "close"]
+
+
 # ------------------------------------------------------------ output device
 @pytest.fixture
 def switchable():

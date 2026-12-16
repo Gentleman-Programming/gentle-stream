@@ -41,7 +41,7 @@ from pathlib import Path
 
 from . import audio_devices
 
-AUDIO_FACTORY_ENV = "GENTLE_STREAM_AUDIO_FACTORY"   # testing seam: "module:attr" replaces sounddevice.OutputStream
+AUDIO_FACTORY_ENV = "GENTLE_STREAM_AUDIO_FACTORY"   # testing seam: "module:attr" replaces the output stream
 MAX_BANDS = 512
 
 
