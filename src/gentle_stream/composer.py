@@ -23,6 +23,7 @@ RHYTHMS = (((0, 1.5), (1.5, .5), (2, 2)), ((0.5, 1), (1.5, 1), (2.5, 1.5)), ((0,
 # (section, bars); the intro opens a piece, then the form loops for as long as the piece plays
 FIRST_FORM = (("intro", 4), ("A", 8), ("B", 8), ("A'", 8), ("breakdown", 4), ("B'", 8), ("release", 4))
 FORM = FIRST_FORM[1:]
+PIECE_BARS = sum(n for _, n in FIRST_FORM)   # a whole piece: the form once, from the intro to the release
 ENERGY = {"intro": .3, "A": .55, "B": .8, "A'": .62, "breakdown": .25, "B'": .95, "release": .4}
 MAIN = ("A", "B", "A'", "B'", "release")   # sections that carry the melody and close on the tonic
 COUNTER_ENERGY = 0.7

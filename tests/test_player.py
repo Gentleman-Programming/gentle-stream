@@ -530,3 +530,34 @@ def test_concurrent_switches_keep_one_stream_and_exact_audio():
     out = np.concatenate(pulled)
     assert state["max"] == 1 and not any(s.active for s in streams)
     assert p.underruns == 0 and np.array_equal(out, np.concatenate(rendered)[:len(out)])
+
+
+# ------------------------------------------------------------ saved pieces
+def test_now_names_the_seed_of_the_audible_piece_not_of_the_one_rendered_ahead(player):
+    p, stream = player
+    pull_seconds(stream, 0.3)
+    audible = p.engine.seed
+    p.set_style(Style(name="Ahead"))
+    wait_for(lambda: pull_seconds(stream, 0.05) is not None and p.engine.style.name == "Ahead")
+    assert p.engine.seed != audible
+    assert (p.now.style.name, p.now.seed) == ("First", audible)
+
+
+def test_play_piece_starts_right_away_with_its_seed_and_resumes_a_paused_player(player):
+    p, stream = player
+    pull_seconds(stream, 0.3)
+    p.pause()
+    p.play_piece(Style(name="Saved"), 77)
+    assert p.playing
+    stream.pull()
+    assert (p.now.style.name, p.now.seed, p.now.bar) == ("Saved", 77, 0)
+
+
+def test_play_playlist_starts_right_away_on_its_first_piece(player):
+    p, stream = player
+    p.play_playlist("Night", [(Style(name="One"), 1), (Style(name="Two"), 2)])
+    stream.pull()
+    assert (p.now.style.name, p.now.seed, p.now.playlist) == ("One", 1, "Night")
+    p.next()
+    stream.pull()
+    assert (p.now.style.name, p.now.seed) == ("Two", 2)

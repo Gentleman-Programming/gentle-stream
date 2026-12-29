@@ -531,3 +531,47 @@ def test_ctl_json_start_attaches_or_starts_the_player(runtime, capsys):
     assert checker.pid == pid                        # no second player
     checker.close()
     wait_for(lambda: not alive(pid))
+
+
+# ------------------------------------------------------------ saved pieces over the socket
+def test_the_state_answers_how_to_play_the_audible_piece_again(runtime):
+    from importlib.metadata import version
+
+    from gentle_stream import client
+
+    player = client.ensure()
+    now = player.request("state")["now"]
+    assert list(now) == ["style", "piece", "bar", "seed", "engine", "playlist"]
+    assert type(now["seed"]) is int and now["engine"] == version("gentle-stream") and now["playlist"] is None
+    player.request("play_piece", style=now["style"], seed=now["seed"])
+    wait_for(lambda: player.request("state")["now"]["piece"] > now["piece"])
+    again = player.request("state")["now"]
+    assert (again["style"], again["seed"]) == (now["style"], now["seed"])
+
+
+def test_a_playlist_is_played_over_the_socket(runtime):
+    from gentle_stream import client
+
+    player = client.ensure()
+    pieces = [{"style": Style(name="One").to_dict(), "seed": 1}, {"style": Style(name="Two").to_dict(), "seed": 2}]
+    player.request("play_playlist", name="Night", pieces=pieces)
+    wait_for(lambda: player.request("state")["now"]["playlist"] == "Night")
+    now = player.request("state")["now"]
+    assert (now["style"]["name"], now["seed"]) == ("One", 1)
+
+
+@pytest.mark.parametrize("cmd, args", [
+    ("play_piece", {"style": {}, "seed": -1}), ("play_piece", {"style": {}, "seed": True}),
+    ("play_piece", {"style": {}, "seed": "7"}), ("play_piece", {"style": [], "seed": 7}),
+    ("play_piece", {"style": {}}), ("play_playlist", {"name": "Night", "pieces": []}),
+    ("play_playlist", {"name": "Night", "pieces": [{"style": {}}]}), ("play_playlist", {"name": 3, "pieces": [{}]}),
+])
+def test_a_malformed_piece_is_refused_and_the_music_goes_on(runtime, cmd, args):
+    from gentle_stream import client
+
+    player = client.ensure()
+    seed = player.request("state")["now"]["seed"]
+    with pytest.raises(client.PlayerError, match="bad request"):
+        player.request(cmd, **args)
+    now = player.request("state")["now"]
+    assert (now["seed"], now["piece"]) == (seed, 1)

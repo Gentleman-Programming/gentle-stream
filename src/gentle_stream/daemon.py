@@ -10,6 +10,8 @@ key kept in a 0600 file. Messages are JSON (never pickle), one request and one r
     {"cmd": "play" | "pause" | "toggle" | "next"}
     {"cmd": "set_volume", "volume": 0.5}
     {"cmd": "set_style", "style": {...Style.to_dict()...}}
+    {"cmd": "play_piece", "style": {...}, "seed": 7}   (right away, the same notes; then new ones with its mood)
+    {"cmd": "play_playlist", "name": "...", "pieces": [{"style": {...}, "seed": 7}, ...]}   (around and around)
     {"cmd": "devices"}               -> {"ok": true, "devices": [{"index": 1, "name": "...", "default": true}], "state": ...}
     {"cmd": "set_device", "device": "name" | index | null}   (null: the system default; remembered on success)
     {"cmd": "stop"}                  -> {"ok": true}, then the process exits and every connection sees EOF
@@ -18,6 +20,9 @@ key kept in a 0600 file. Messages are JSON (never pickle), one request and one r
 A `flock` on `player.lock` (which holds the pid) keeps one player per user; the lock holder replaces a socket left
 by a crashed player. Startup is reported to the spawner as one JSON line on `--ready-fd`: `{"ready": true}`,
 `{"running": true}` (another player holds the lock) or `{"error": "...", "audio": bool}`.
+
+The state's `now` is the audible piece: its `style`, `seed` and `engine` version are what plays the same notes again,
+and `playlist` is the name of the one it belongs to, or null.
 
 The state names the output `device` (None: the system default). The device chosen last is remembered
 (`audio_devices`) and used by the next player; when it is gone, that player plays on the system default and reports
@@ -36,6 +41,7 @@ import stat
 import sys
 import threading
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from multiprocessing.connection import Listener
 from pathlib import Path
 
@@ -43,6 +49,7 @@ from . import audio_devices
 
 AUDIO_FACTORY_ENV = "GENTLE_STREAM_AUDIO_FACTORY"   # testing seam: "module:attr" replaces the output stream
 MAX_BANDS = 512
+ENGINE_VERSION = version("gentle-stream")   # the notes a style and a seed give belong to one version
 
 
 class RuntimeDirError(Exception):
@@ -131,7 +138,8 @@ def state(player, bands: int = 0, output: Output | None = None) -> dict:
         "volume": float(player.volume),
         "level": float(player.level),
         "backend": player.engine.backend,
-        "now": {"style": now.style.to_dict(), "piece": now.piece, "bar": now.bar},
+        "now": {"style": now.style.to_dict(), "piece": now.piece, "bar": now.bar, "seed": now.seed,
+                "engine": ENGINE_VERSION, "playlist": now.playlist},
         "style": player.style.to_dict(),
         "device": output.name,
         "device_missing": output.missing,
@@ -161,6 +169,17 @@ def set_device(player, output: Output, choice) -> None:
             print(f"gentle-stream: {e}", file=sys.stderr)
 
 
+def _piece(data) -> tuple:
+    """The (style, seed) of a piece sent by a client."""
+    from .style import Style, is_seed
+
+    if not isinstance(data["style"], dict):
+        raise TypeError("style must be an object")
+    if not is_seed(data["seed"]):
+        raise TypeError("seed must be a whole number")
+    return Style.from_dict(data["style"]), data["seed"]
+
+
 def handle(player, request, output: Output | None = None) -> dict:
     """Run one request against the player; bad requests get an error answer, never an exception."""
     from .style import Style
@@ -181,6 +200,13 @@ def handle(player, request, output: Output | None = None) -> dict:
             if not isinstance(request["style"], dict):
                 raise TypeError("style must be an object")
             player.set_style(Style.from_dict(request["style"]))
+        elif cmd == "play_piece":
+            player.play_piece(*_piece(request))
+        elif cmd == "play_playlist":
+            pieces = [_piece(p) for p in request["pieces"]]
+            if not isinstance(request["name"], str) or not pieces:
+                raise ValueError("a playlist needs a name and pieces")
+            player.play_playlist(request["name"], pieces)
         elif cmd == "set_device":
             set_device(player, output, request["device"])
         elif cmd == "stop":

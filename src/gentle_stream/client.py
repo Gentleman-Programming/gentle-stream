@@ -152,7 +152,8 @@ class PlayerClient:
         self.pid = state["pid"]
         self.playing, self.volume, self.level = state["playing"], state["volume"], state["level"]
         self.backend = state["backend"]
-        self.now = NowPlaying(Style.from_dict(now["style"]), now["piece"], now["bar"])
+        self.now = NowPlaying(Style.from_dict(now["style"]), now["piece"], now["bar"],
+                              now.get("seed"), now.get("playlist"))   # a v0.2.0 player answers neither
         self.style = Style.from_dict(state["style"])   # rendered, maybe not audible yet: the base for a mood
         self.device, self.device_missing = state.get("device"), state.get("device_missing")
 

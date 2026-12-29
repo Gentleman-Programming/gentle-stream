@@ -112,3 +112,71 @@ def test_reverb_tail_rings_on_after_the_music_stops():
     rms = lambda a: float(np.sqrt(np.mean(a ** 2)))
     late = quiet[int(0.5 * SR):int(0.8 * SR)]      # after the 0.35 s early-reflection room has died out
     assert rms(late) > 1e-3 and rms(quiet[-SR // 4:]) < rms(late)
+
+
+# ------------------------------------------------------------ playing a given piece again
+def plans(engine, bars):
+    """What the composer plays in the next `bars` bars, without rendering them."""
+    return [engine.composer.plan(b) for b in range(bars)]
+
+
+def test_a_queued_seed_plays_the_same_piece_again():
+    first = Engine(Style(name="Rain", lead_density=0.9), seed=21)
+    first.render_bar()
+    again = Engine(Style(genre="jazz"), seed=22)
+    again.render_bar()
+    again.queue_style(first.style, first.seed)
+    again.render_bar()
+    assert (again.seed, again.style, again.bar) == (first.seed, first.style, 1)
+    assert plans(again, 44) == plans(first, 44)
+
+
+def test_the_pieces_after_a_given_seed_go_on_as_before():
+    e = Engine(Style(mood="rain"), seed=23)
+    e.queue_style(Style(mood="rain"), 99)
+    e.render_bar()
+    e.queue_next()
+    e.render_bar()
+    assert e.seed != 99 and e.style.mood == "rain" and e.piece == 3
+    e.queue_style(Style(mood="sun"))               # without a seed a style is a new piece, as always
+    e.render_bar()
+    assert e.seed != 99
+
+
+def test_a_playlist_plays_each_whole_piece_in_order_and_around_again(monkeypatch):
+    from gentle_stream import engine as module
+
+    monkeypatch.setattr(module, "PIECE_BARS", 3)   # the rule, without rendering 44 bars per piece
+    e = Engine(seed=24)
+    e.render_bar()
+    e.queue_playlist("Night", [(Style(name="One", bpm=140), 1), (Style(name="Two", bpm=140), 2)])
+    seen = []
+    for _ in range(8):
+        e.render_bar()
+        seen.append((e.playlist, e.style.name, e.seed, e.bar))
+    assert seen == [("Night", "One", 1, 1), ("Night", "One", 1, 2), ("Night", "One", 1, 3),
+                    ("Night", "Two", 2, 1), ("Night", "Two", 2, 2), ("Night", "Two", 2, 3),
+                    ("Night", "One", 1, 1), ("Night", "One", 1, 2)]
+
+
+def test_next_moves_along_a_playlist_and_a_style_leaves_it():
+    e = Engine(seed=25)
+    e.queue_playlist("Night", [(Style(name="One"), 1), (Style(name="Two"), 2)])
+    e.queue_next()                                 # a queued playlist wins, like a queued style
+    e.render_bar()
+    assert (e.style.name, e.playlist) == ("One", "Night")
+    e.queue_next()
+    e.render_bar()
+    assert (e.style.name, e.seed) == ("Two", 2)
+    e.queue_style(Style(name="Mood"))
+    e.render_bar()
+    assert (e.style.name, e.playlist) == ("Mood", None)
+
+
+def test_a_whole_piece_is_the_song_form_once():
+    from gentle_stream.composer import FIRST_FORM, PIECE_BARS
+
+    e = Engine(seed=26)
+    sections = [p.section for p in plans(e, PIECE_BARS + 1)]
+    assert PIECE_BARS == sum(n for _, n in FIRST_FORM) == 44
+    assert (sections[0], sections[-2], sections[-1]) == ("intro", "release", "A")

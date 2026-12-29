@@ -13,6 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -35,6 +36,8 @@ class NowPlaying:
     style: Style
     piece: int
     bar: int
+    seed: int | None = None       # with `style`, plays the same notes again
+    playlist: str | None = None   # the playlist it belongs to
 
 
 @dataclass
@@ -143,7 +146,7 @@ class Player:
         self._tail = np.zeros(SPECTRUM_SIZE, dtype=np.float32)
         self._window = np.hanning(SPECTRUM_SIZE).astype(np.float32)
         self._shown = np.zeros(0)        # last spectrum() result, for the gentle fall
-        self.now = NowPlaying(engine.style, engine.piece, 0)
+        self.now = NowPlaying(engine.style, engine.piece, 0, engine.seed)
 
     # ------------------------------------------------------------ lifecycle
     def _open(self, device):
@@ -224,12 +227,26 @@ class Player:
         self.engine.queue_style(style)
 
     def next(self) -> None:
-        """A new piece with the same mood, right away: its first bar is rendered now and crossfaded over the
+        """A new piece with the same mood (in a playlist, its next piece), right away."""
+        self._start_now(self.engine.queue_next)
+
+    def play_piece(self, style: Style, seed: int) -> None:
+        """Play the piece `style` and `seed` give, right away; the ones after it are new, with its mood."""
+        self._start_now(lambda: self.engine.queue_style(style, seed))
+        self.play()
+
+    def play_playlist(self, name: str, pieces: Iterable[tuple[Style, int]]) -> None:
+        """Play every (style, seed) of a playlist, right away: each piece whole, in order and around again."""
+        self._start_now(lambda: self.engine.queue_playlist(name, pieces))
+        self.play()
+
+    def _start_now(self, queue: Callable[[], None]) -> None:
+        """Start the piece `queue` asks the engine for: its first bar is rendered now and crossfaded over the
         pending audio of the old piece, which is dropped. No gap, no jump."""
         with self._render_lock:  # waits for a bar being rendered, so no old bar can be queued after this
-            self.engine.queue_next()
+            queue()
             audio = self.engine.render_bar()
-            meta = NowPlaying(self.engine.style, self.engine.piece, self.engine.bar - 1)
+            meta = self._rendered()
             fade = min(int(CROSSFADE_SECONDS * self.engine.sr), len(audio))
             ramp = np.linspace(0, 1, fade, dtype=np.float32)[:, None]
             audio[:fade] *= ramp
@@ -241,6 +258,11 @@ class Player:
                 self._offset = 0
                 self._buffered = len(audio)
         self._wake.set()
+
+    def _rendered(self) -> NowPlaying:
+        """What the bar just rendered belongs to. Caller holds _render_lock."""
+        e = self.engine
+        return NowPlaying(e.style, e.piece, e.bar - 1, e.seed, e.playlist)
 
     def _pending(self, n: int) -> np.ndarray:
         """The next `n` queued samples (fewer if less is queued), without consuming them. Caller holds _lock."""
@@ -306,7 +328,7 @@ class Player:
             if self._buffered < self._prebuffer:
                 with self._render_lock:
                     audio = self.engine.render_bar()
-                    meta = NowPlaying(self.engine.style, self.engine.piece, self.engine.bar - 1)
+                    meta = self._rendered()
                     with self._lock:
                         self._chunks.append(_Chunk(audio, meta))
                         self._buffered += len(audio)
