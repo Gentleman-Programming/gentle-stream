@@ -74,3 +74,20 @@ def test_variation_keeps_the_genre():
 def test_summary_shows_the_genre():
     assert Style(genre="chiptune").summary().startswith("chiptune · ")
     assert "lofi" in Style().summary()
+
+
+# ---------------------------------------------------------------- groove
+def test_a_groove_is_optional_and_valid_only_in_its_genre():
+    old = Style().to_dict()
+    old.pop("groove")
+    assert Style().groove == "" == Style.from_dict(old).groove
+    assert Style.from_dict({"groove": " Half-Time "}).groove == "half-time"
+    assert Style.from_dict({"groove": "polka"}).groove == ""
+    assert Style.from_dict({"groove": 3}, Style(groove="bossa")).groove == "bossa"     # invalid: keeps the current one
+    assert Style.from_dict({"bpm": 80}, Style(groove="bossa")).groove == "bossa"
+    assert Style.from_dict({"genre": "jazz"}, Style(groove="bossa")).groove == ""      # jazz has no such groove
+    assert Style.from_dict(Style(groove="bossa").to_dict()) == Style(groove="bossa")
+
+
+def test_variation_keeps_the_groove():
+    assert Style(groove="half-time").variation(np.random.default_rng(2)).groove == "half-time"

@@ -41,13 +41,13 @@ pick, and gentle-stream composes and synthesizes the rest live, bar by bar.
 
 ### Moods, not settings — Say how it should feel
 
-Describe a feeling, a concept, a place or a scene, in any language. Gentle Shell turns it into musical parameters (genre, key, mode, tempo, progression, instruments, energy, brightness, swing, vinyl, space, melody density) with **the model you choose**. The new style starts at the next bar while the current one keeps playing. A request takes a few seconds; if it fails, the status line says so and the music is untouched.
+Describe a feeling, a concept, a place or a scene, in any language. Gentle Shell turns it into musical parameters (genre, groove, key, mode, tempo, progression, instruments, energy, brightness, swing, vinyl, space, melody density) with **the model you choose**. The new style starts at the next bar while the current one keeps playing. A request takes a few seconds; if it fails, the status line says so and the music is untouched.
 
 ---
 
 ### Real composition — Not a loop
 
-A composer plans every piece with a **song form** (intro → A → B → A' → breakdown → B' → release, then the form loops with fresh variation), cadences that resolve, passing chords, an occasional key lift, a **motif** developed by repetition, sequence, inversion and augmentation, a counter-melody in contrary motion and a bass line that walks into the next chord. Press `n` and you get a new piece with the same mood: new key, progression, melody and groove.
+A composer plans every piece with a **song form** (intro → A → B → A' → breakdown → B' → release, then the form loops with fresh variation), cadences that resolve, passing chords, an occasional key lift, a **motif** developed by repetition, sequence, inversion and augmentation, a counter-melody in contrary motion and a bass line that walks into the next chord. Press `n` and you get a new piece with the same mood: new key, progression and melody, on the same groove.
 
 ---
 
@@ -145,7 +145,7 @@ flowchart LR
 | Stage | Module | What happens |
 | :--- | :--- | :--- |
 | **Mood** | `bridge.py` | Runs `gentle-shell -- -p --mode json --no-session -nt -ns -np -nc --no-mcp --no-themes --no-skill-registry --thinking off [--model …] "<prompt>"`, reads the answer and token usage from the final assistant `message_end` event, and extracts one JSON object |
-| **Style** | `style.py` | Validates and clamps every field (`name`, `genre`, `key`, `mode`, `bpm`, `progression`, `chords`, `lead`, `drums`, `energy`, `brightness`, `swing`, `vinyl`, `space`, `lead_density`); anything missing or invalid keeps the current value |
+| **Style** | `style.py` | Validates and clamps every field (`name`, `genre`, `key`, `mode`, `bpm`, `progression`, `chords`, `lead`, `drums`, `energy`, `brightness`, `swing`, `vinyl`, `space`, `lead_density`, `groove`); anything missing or invalid keeps the current value |
 | **Composer** | `composer.py` | Decides **what** plays in each bar: section, energy, chord, key lift, active layers, and the notes of the lead, counter-melody and bass. Pure and deterministic per seed |
 | **Genre** | `genres/` | Decides **how** it sounds: voices, chord rhythm (sustained, comped, arpeggiated, strummed…), drum patterns and master settings |
 | **Instruments** | `genres/*.py`, `synth.py`, `samples.py` | Procedural oscillators, envelopes and filters, or FluidR3_GM notes rendered offline by FluidSynth and level-matched to the procedural voices |
@@ -164,7 +164,7 @@ Model extensions stay enabled on purpose: some providers (such as `claude-bridge
 | Key | Action |
 | :--- | :--- |
 | `space` | Play / pause (smooth fade, no clicks) |
-| `n` | Next piece with the same mood: new key, progression, melody and groove |
+| `n` | Next piece with the same mood: new key, progression and melody, on the same groove |
 | `/` | Describe a mood; `Enter` sends it, `Esc` leaves the input |
 | `m` | Choose the model Gentle Shell uses (listed from `gentle-shell -- --list-models`); `Enter` picks, `Esc` keeps the current one |
 | `o` | Choose the audio output device; the music moves to it without restarting (see [Output device](#output-device)) |
@@ -242,13 +242,13 @@ Fields, in order: `ok` (always `true` on success), `running`, `playing`, `volume
 {"ok": false, "error": {"code": "nothing_playing", "message": "nothing is playing"}}
 ```
 
-The error codes are `nothing_playing`, `invalid_request` and `unavailable`, plus `not_found` and `exists` for the [library commands](#saved-pieces-and-playlists); messages are fixed text with no keys, socket paths, tokens or tracebacks.
+The error codes are `nothing_playing`, `invalid_request` and `unavailable`, plus `not_found` and `exists` for the [library](#saved-pieces-and-playlists) and [groove](#grooves) commands; messages are fixed text with no keys, socket paths, tokens or tracebacks.
 
 **Volume** is a whole percentage `0`–`100` (mapped to the player's 0.0–1.0 gain). Non-numeric, out-of-range or extra arguments are rejected as `invalid_request` before the player is ever contacted.
 
 **Mood** takes the rest of the line as text (spaces and Unicode preserved); it must be non-empty and at most 200 characters. It is synchronous: `ctl mood` waits for Gentle Shell to interpret the text with the chosen model (one model call — the only thing that spends tokens — using the same interpretation as the TUI's mood prompt), then queues the resulting style at the next bar. The response reflects the queued style immediately, before it is audible. A failed interpretation returns `unavailable` and leaves the music untouched.
 
-**Start** starts the background player when none is running, or attaches to the one already playing, through the same owner the TUI uses (`client.ensure`). It may open the audio device, but it makes **no model call** — mood interpretation stays a separate `ctl mood` call. If the player cannot be started (for example, the audio output cannot be opened), it exits `1` with the safe `unavailable` envelope. `start` is the only `ctl` action that spawns: `status`, `play`, `pause`, `toggle`, `next`, `stop`, `volume` and the library commands never start a player.
+**Start** starts the background player when none is running, or attaches to the one already playing, through the same owner the TUI uses (`client.ensure`). It may open the audio device, but it makes **no model call** — mood interpretation stays a separate `ctl mood` call. If the player cannot be started (for example, the audio output cannot be opened), it exits `1` with the safe `unavailable` envelope. `start` is the only `ctl` action that spawns: `status`, `play`, `pause`, `toggle`, `next`, `stop`, `volume`, `grooves`, `groove` and the library commands never start a player.
 
 The player listens on a Unix socket in a private directory (`$XDG_RUNTIME_DIR/gentle-stream`, default `~/.cache/gentle-stream/run`, mode `0700`), authenticated with a random key in a `0600` file. A player that crashed is detected and replaced on the next start. If the audio output cannot be opened, `gentle-stream` prints the error and exits with `1`.
 
@@ -297,7 +297,7 @@ model: claude-bridge/claude-haiku-5-5 · session: 35.4k tokens · $0.0015
 | Describing a mood (`/`, `--mood`, or `ctl mood`) | **Yes** — the only thing that does |
 | Playback, `space`, `n`, volume, output device, `ctl status`/`start`/`play`/`pause`/`toggle`/`next`/`stop`/`volume` | No |
 | Saving (`s`) or applying (`p`) a prompt | No |
-| Saving, playing or exporting a piece, playlists | No |
+| Saving, playing or exporting a piece, playlists, choosing a groove | No |
 | Failed or cancelled requests | Add nothing to the total |
 
 The cost is the one Gentle Shell reports, in US dollars. Providers used through a subscription (such as `claude-bridge`) report `$0.0000`. Opening the model picker runs `gentle-shell -- --list-models`, which lists models without calling one.
@@ -357,7 +357,7 @@ The snapshot is the one of [`ctl status --json`](#machine-interface---json). The
 - **Same notes:** the notes of a style and a seed belong to one version of gentle-stream, so each piece records its `engine`. A piece may sound different after installing or removing the sampled instruments.
 - **File:** `~/.config/gentle-stream/library.json` (or `$XDG_CONFIG_HOME/gentle-stream/library.json`), mode `0600`, rewritten atomically under a lock, so several processes never lose each other's changes. A damaged file is reported and never overwritten, and unknown fields are kept. `presets.json` is a separate file and is not touched.
 
-Over the player's socket, the `state` answers the same about the audible piece in `now`: `style`, `seed`, `engine` and `playlist` (the playlist's name, or `null`).
+Over the player's socket, the `state` answers the same about the audible piece in `now`: `style`, `seed`, `engine` and `playlist` (the playlist's name, or `null`), next to its `groove` and the `grooves` to choose from.
 
 <div align="right"><a href="#top">Back to top</a></div>
 
@@ -387,6 +387,36 @@ The genre is part of the style: it shows on the details line, survives `n` and i
 `rock` covers metal too: with busy drums at energy 0.7 or more it switches to 16th-note chugs and gallops, double kick and china accents.
 
 The four shared tone colours (`piano`, `rhodes`, `nylon`, `pad`) mean something different in each genre (in chiptune they are pulse widths, in rock they are guitars), so the model's answer schema and saved prompts stay the same everywhere.
+
+### Grooves
+
+A groove is a named rhythmic base: where the kick, the snare, the hats, the bass and the chords fall, and how they swing. Another groove makes the same piece feel like another song. Lo-fi has eight; the other genres keep their own patterns for now.
+
+| `lofi` groove | Feel |
+| :--- | :--- |
+| `boom-bap` | Classic head-nod: snare on 2 and 4, syncopated kick with the bass locked to it, chord stabs |
+| `half-time` | Slow and heavy: one snare per bar, on beat 3, quarter-note hats, long bass, held chords |
+| `laid-back` | Drunken and lazy: the snare drags behind the beat, the kick tumbles on late 16ths |
+| `six-eight` | A brushed waltz sway: triplet hats, bass on one, chords answering |
+| `bossa` | Rim clave instead of a snare, heartbeat kick, running shaker, syncopated chords |
+| `four-floor` | Soft house pulse: kick on every beat, off-beat hats, bouncing bass |
+| `broken-beat` | Kick and snare trade dotted 8ths; the backbeat lands on the and of 2 and on 4 |
+| `drumless` | No kick or snare: a hand drum and a shaker around long chords |
+
+A new mood brings a new groove, unless you ask to keep the rhythm; `n` keeps it, and so do saved prompts and pieces. A style saved without a groove sounds exactly as it did. To change only the rhythm, choose one yourself: the piece goes on with its genre, key, tempo, chords and instruments, and the new groove starts at the next bar.
+
+```bash
+gentle-stream ctl grooves            # the ones of the current genre; > marks the one playing
+gentle-stream ctl groove half-time
+```
+
+With `--json` both answer the genre, the groove (`null` for the genre's own patterns; after `ctl groove`, the one just queued) and the choices (empty in a genre without grooves):
+
+```json
+{"ok": true, "genre": "lofi", "groove": "half-time", "grooves": [{"name": "boom-bap", "description": "classic head-nod: …"}, {"name": "half-time", "description": "slow and heavy: …"}]}
+```
+
+**Adding grooves to a genre** means filling its `grooves` with `Groove` patterns ([`base.py`](src/gentle_stream/genres/base.py)) and playing them in its `schedule`, as [`lofi.py`](src/gentle_stream/genres/lofi.py) does; the prompt, `ctl` and the `state` pick them up.
 
 **Adding a genre** touches one module in [`src/gentle_stream/genres/`](src/gentle_stream/genres/); [`base.py`](src/gentle_stream/genres/base.py) documents the interface, and [`tests/test_genres_contract.py`](tests/test_genres_contract.py) checks every registered genre on both backends.
 

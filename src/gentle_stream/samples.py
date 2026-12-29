@@ -313,7 +313,8 @@ class SampleInstruments:
     TONAL = {"piano": (0, 0, (40, 100), 1.2), "rhodes": (0, 4, (45, 110), 1.0),
              "nylon": (0, 24, (45, 110), 1.2), "pad": (0, 89, (50, 110), 1.5)}
     # name: (kit, key, MIDI velocity, seconds); drums on GM channel 10, kit 0 Standard, 40 Brush
-    DRUM = {"kick": (0, 36, 100, 0.6), "brush": (40, 38, 70, 0.5), "rim": (0, 37, 70, 0.2), "hat": (40, 42, 60, 0.25)}
+    DRUM = {"kick": (0, 36, 100, 0.6), "brush": (40, 38, 70, 0.5), "rim": (0, 37, 70, 0.2), "hat": (40, 42, 60, 0.25),
+            "maraca": (0, 70, 80, 0.2), "conga": (0, 64, 60, 0.45)}
     DUR_STEP = 0.05
     VEL_STEPS = 8
 
@@ -409,6 +410,12 @@ class SampleInstruments:
 
     def hat(self, g=1.0):
         return self._drum("hat", round(g, 2))
+
+    def maraca(self):
+        return self._drum("maraca")
+
+    def conga(self):
+        return self._drum("conga")
 
 
 @lru_cache(maxsize=4)

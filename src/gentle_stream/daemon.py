@@ -10,6 +10,7 @@ key kept in a 0600 file. Messages are JSON (never pickle), one request and one r
     {"cmd": "play" | "pause" | "toggle" | "next"}
     {"cmd": "set_volume", "volume": 0.5}
     {"cmd": "set_style", "style": {...Style.to_dict()...}}
+    {"cmd": "set_groove", "groove": "half-time"}   (the same piece on another rhythm, from the next bar)
     {"cmd": "play_piece", "style": {...}, "seed": 7}   (right away, the same notes; then new ones with its mood)
     {"cmd": "play_playlist", "name": "...", "pieces": [{"style": {...}, "seed": 7}, ...]}   (around and around)
     {"cmd": "devices"}               -> {"ok": true, "devices": [{"index": 1, "name": "...", "default": true}], "state": ...}
@@ -22,7 +23,8 @@ by a crashed player. Startup is reported to the spawner as one JSON line on `--r
 `{"running": true}` (another player holds the lock) or `{"error": "...", "audio": bool}`.
 
 The state's `now` is the audible piece: its `style`, `seed` and `engine` version are what plays the same notes again,
-and `playlist` is the name of the one it belongs to, or null.
+and `playlist` is the name of the one it belongs to, or null. `groove` is its rhythmic base, or null for the genre's
+own patterns, and `grooves` the ones its genre offers (`[{"name": "...", "description": "..."}]`).
 
 The state names the output `device` (None: the system default). The device chosen last is remembered
 (`audio_devices`) and used by the next player; when it is gone, that player plays on the system default and reports
@@ -130,6 +132,8 @@ def _stream_factory():
 
 
 def state(player, bands: int = 0, output: Output | None = None) -> dict:
+    from . import genres
+
     now = player.now
     output = output or Output()
     out = {
@@ -139,7 +143,9 @@ def state(player, bands: int = 0, output: Output | None = None) -> dict:
         "level": float(player.level),
         "backend": player.engine.backend,
         "now": {"style": now.style.to_dict(), "piece": now.piece, "bar": now.bar, "seed": now.seed,
-                "engine": ENGINE_VERSION, "playlist": now.playlist},
+                "engine": ENGINE_VERSION, "playlist": now.playlist, "groove": now.style.groove or None,
+                "grooves": [{"name": name, "description": g.description}
+                            for name, g in genres.get(now.style.genre).grooves.items()]},
         "style": player.style.to_dict(),
         "device": output.name,
         "device_missing": output.missing,
@@ -200,6 +206,8 @@ def handle(player, request, output: Output | None = None) -> dict:
             if not isinstance(request["style"], dict):
                 raise TypeError("style must be an object")
             player.set_style(Style.from_dict(request["style"]))
+        elif cmd == "set_groove":
+            player.set_groove(request["groove"])
         elif cmd == "play_piece":
             player.play_piece(*_piece(request))
         elif cmd == "play_playlist":

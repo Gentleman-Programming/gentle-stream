@@ -8,14 +8,15 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import signal
 import subprocess
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .genres import NAMES as GENRE_NAMES, REGISTRY
-from .style import CHORD_INSTRUMENTS, DRUMS, KEYS, LEAD_INSTRUMENTS, MODES, Style
+from .style import CHORD_INSTRUMENTS, DRUMS, KEYS, LEAD_INSTRUMENTS, MODES, Style, groove_names, valid_groove
 
 QUIET_FLAGS = ("--no-session", "-nt", "-ns", "-np", "-nc", "--no-mcp", "--no-themes", "--no-skill-registry")
 
@@ -26,8 +27,11 @@ even when the request names one; capture only its general feel (genre, tempo, co
 
 Listener request: {mood}
 
-Current parameters (keep what the request does not ask to change):
+Current parameters:
 {current}
+Keep what the request does not ask to change, except the tempo and rhythm ("bpm", "swing", "drums", "groove"): they
+follow the mood of the request. For a new mood choose a groove different from the current one, so the rhythm really
+changes, unless the request asks to keep the rhythm: then repeat the current groove.
 
 Reply with ONLY one JSON object, no prose, with exactly these fields:
 - "name": short evocative track title (max 4 words)
@@ -39,6 +43,7 @@ Reply with ONLY one JSON object, no prose, with exactly these fields:
 - "chords": one of {chords}
 - "lead": one of {leads}
 - "drums": one of {drums}
+- "groove": the rhythmic base, one of the grooves listed for the genre you chose ("" when it lists none)
 - "energy": 0-1 (drum and re-hit intensity)
 - "brightness": 0-1 (0 dark muffled tape, 1 open and clear)
 - "swing": 0-0.3
@@ -60,6 +65,8 @@ def genre_lines() -> str:
         colours = ", ".join(f"{k} = {v}" for k, v in g.voices.items())
         lines.append(f"- {name}: {g.description} (typical bpm {g.bpm[0]}-{g.bpm[1]}; modes {', '.join(g.modes)}; "
                      f"{colours})")
+        if g.grooves:
+            lines.append("  grooves: " + "; ".join(f"{k} = {v.description}" for k, v in g.grooves.items()))
     return "\n".join(lines)
 
 
@@ -212,7 +219,11 @@ class GentleShell:
         text, usage = parse_output(self._run(self.command(prompt)))
         data = extract_json(text)
         data["mood"] = mood
-        return Style.from_dict(data, current), usage
+        style = Style.from_dict(data, current)
+        if not valid_groove(data.get("groove"), style.genre):   # a new mood never keeps the old rhythm by accident
+            options = [g for g in groove_names(style.genre) if g != current.groove]
+            style = replace(style, groove=random.choice(options) if options else "")
+        return style, usage
 
     def list_models(self) -> list[str]:
         """`provider/model` ids Gentle Shell can use."""

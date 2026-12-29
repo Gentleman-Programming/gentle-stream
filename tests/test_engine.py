@@ -180,3 +180,37 @@ def test_a_whole_piece_is_the_song_form_once():
     sections = [p.section for p in plans(e, PIECE_BARS + 1)]
     assert PIECE_BARS == sum(n for _, n in FIRST_FORM) == 44
     assert (sections[0], sections[-2], sections[-1]) == ("intro", "release", "A")
+
+
+# ------------------------------------------------------------ grooves
+def test_a_queued_groove_changes_only_the_rhythm_from_the_next_bar():
+    from dataclasses import replace
+
+    e = Engine(Style(name="Rain", energy=0.8), seed=27)
+    for _ in range(5):
+        e.render_bar()
+    before, seed, plan = e.style, e.seed, e.composer.plan(6)
+    e.queue_groove("half-time")
+    assert e.style.groove == ""                    # nothing changes mid-bar
+    e.render_bar()
+    assert e.style == replace(before, groove="half-time")
+    assert (e.piece, e.seed, e.bar, e.composer.plan(6)) == (1, seed, 6, plan)
+    e.queue_next()
+    e.render_bar()
+    assert e.piece == 2 and e.style.groove == "half-time"
+
+
+def test_a_groove_waits_for_a_queued_piece_and_a_later_style_replaces_it():
+    e = Engine(seed=28)
+    e.queue_style(Style(name="Chosen"))
+    e.queue_groove("bossa")
+    e.render_bar()
+    assert (e.style.name, e.style.groove) == ("Chosen", "bossa")
+    e.queue_groove("half-time")
+    e.queue_style(Style(name="Later"))
+    e.render_bar()
+    assert (e.style.name, e.style.groove) == ("Later", "")
+    e.queue_style(Style(genre="jazz"))
+    e.queue_groove("bossa")                        # jazz has no grooves yet: it plays as always
+    e.render_bar()
+    assert (e.style.genre, e.style.groove) == ("jazz", "")

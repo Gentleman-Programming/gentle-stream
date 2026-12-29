@@ -132,8 +132,10 @@ def runtime(monkeypatch):
             pass
         finally:
             for pid in pids:
-                if alive(pid):
+                try:
                     os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:   # it stopped on its own
+                    pass
             shutil.rmtree(root, ignore_errors=True)
 
 
@@ -541,7 +543,7 @@ def test_the_state_answers_how_to_play_the_audible_piece_again(runtime):
 
     player = client.ensure()
     now = player.request("state")["now"]
-    assert list(now) == ["style", "piece", "bar", "seed", "engine", "playlist"]
+    assert list(now) == ["style", "piece", "bar", "seed", "engine", "playlist", "groove", "grooves"]
     assert type(now["seed"]) is int and now["engine"] == version("gentle-stream") and now["playlist"] is None
     player.request("play_piece", style=now["style"], seed=now["seed"])
     wait_for(lambda: player.request("state")["now"]["piece"] > now["piece"])
@@ -575,3 +577,28 @@ def test_a_malformed_piece_is_refused_and_the_music_goes_on(runtime, cmd, args):
         player.request(cmd, **args)
     now = player.request("state")["now"]
     assert (now["seed"], now["piece"]) == (seed, 1)
+
+
+# ------------------------------------------------------------ grooves
+def test_the_state_answers_the_groove_and_the_choices_and_sets_one(runtime, capsys):
+    from gentle_stream import client
+    from gentle_stream.genres import REGISTRY
+
+    player = client.ensure()
+    now = player.request("state")["now"]
+    grooves = [{"name": n, "description": g.description} for n, g in REGISTRY["lofi"].grooves.items()]
+    assert now["groove"] is None and now["grooves"] == grooves
+    code, out, err = run_ctl_json(capsys, ["groove", "half-time"])
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {"ok": True, "genre": "lofi", "groove": "half-time", "grooves": grooves}
+    wait_for(lambda: player.request("state")["now"]["groove"] == "half-time")
+    later = player.request("state")["now"]
+    assert (later["seed"], later["piece"]) == (now["seed"], now["piece"])        # the same piece goes on
+    assert later["style"] == {**now["style"], "groove": "half-time"}
+    assert json.loads(run_ctl_json(capsys, ["grooves"])[1])["groove"] == "half-time"
+    with pytest.raises(client.PlayerError, match="bad request: lofi has no groove 'polka'"):
+        player.request("set_groove", groove="polka")
+    player.set_style(Style(genre="jazz"))
+    wait_for(lambda: player.request("state")["now"]["style"]["genre"] == "jazz")
+    now = player.request("state")["now"]
+    assert (now["groove"], now["grooves"]) == (None, [])

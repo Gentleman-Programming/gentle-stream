@@ -16,7 +16,7 @@ randomness only from `piece.rng` (the audio generator, also used by the master c
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -78,6 +78,33 @@ class Master:
     ratio: float = 2.5         # bus compressor ratio
 
 
+@dataclass(frozen=True)
+class Groove:
+    """A named rhythmic base of a genre: where the drums, the bass and the chords fall, and how they sit on the beat.
+
+    `drums`, `bass` and `chords` hold one entry per bar and repeat (counted from the start of each section). Beats
+    are 0-based quarter notes with the swing left out: `at` adds it. A velocity under GHOST marks a ghost note or an
+    ornament, which only the full sections play. The genre owns the voices; the notes stay the composer's."""
+
+    description: str                                            # one line, for the language model and the listener
+    drums: tuple[dict[str, tuple[tuple[float, float], ...]], ...]        # voice -> (beat, velocity)
+    bass: tuple[tuple[tuple[float, float, str, float], ...], ...]        # (beat, length, "root"/"fifth"/"approach", vel.)
+    chords: tuple[tuple[tuple[float, float, float], ...], ...]           # (beat, length, velocity)
+    grid: float = 0.25                                          # the subdivision that swings: 0.25 16ths, 0.5 8ths
+    swing: float = 0.0                                          # beats its off-beats are delayed at the usual swing
+    late: dict[str, float] = field(default_factory=dict)        # voice -> beats it drags behind (laid back)
+
+    GHOST = 0.5
+
+    def at(self, beat: float, swing: float, voice: str = "") -> float:
+        """Where `beat` falls: off-beats of the grid are delayed, up to a full triplet shuffle. `swing` is
+        `Style.swing`, whose usual 0.1 plays the groove as written."""
+        step = beat / self.grid
+        off = abs(step - round(step)) < 1e-6 and round(step) % 2
+        delay = min(self.grid / 3, self.swing * (0.5 + 5 * swing)) if off else 0.0
+        return beat + delay + self.late.get(voice, 0.0)
+
+
 class Piece:
     """One piece as a genre sees it: the style, the voices, the audio generator and the scheduling surface."""
 
@@ -118,6 +145,8 @@ class Genre:
     bpm: tuple[int, int] = (60, 90)             # typical tempo range (inside Style's 50-140)
     modes: tuple[str, ...] = ("minor",)         # modes that suit the genre, most typical first
     voices: dict[str, str] = {}                 # Style.chords/lead name -> what it sounds like in this genre
+    grooves: dict[str, Groove] = {}             # Style.groove name -> rhythmic base; a style without one keeps the
+                                                # genre's own patterns, so a genre can add grooves at any time
 
     def instruments(self, rng: np.random.Generator, sr: int, sampled: SampleInstruments | None) -> Any:
         """The voices for a new piece: any object `schedule` knows how to play. `sampled` is the engine's shared

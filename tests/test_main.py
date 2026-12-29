@@ -615,3 +615,47 @@ def test_ctl_status_still_never_starts_a_player(monkeypatch, capsys):
                         lambda: (_ for _ in ()).throw(NoPlayer("nothing is playing")))
     assert main(["ctl", "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "running": False}
+
+
+# ------------------------------------------------------------ ctl grooves
+def groove_client(monkeypatch, **now):
+    state = fake_state()
+    state["now"].update(groove="bossa", grooves=[{"name": "bossa", "description": "b"},
+                                                 {"name": "half-time", "description": "h"}])
+    state["now"].update(now)
+    client = FakeClient(state)
+    monkeypatch.setattr("gentle_stream.client.connect", lambda: client)
+    return client
+
+
+def test_ctl_grooves_lists_them_and_groove_sets_one(monkeypatch, capsys):
+    client = groove_client(monkeypatch)
+    listed = {"ok": True, "genre": "lofi", "groove": "bossa", "grooves": client.state["now"]["grooves"]}
+    assert main(["ctl", "grooves", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == listed
+    assert main(["ctl", "groove", "Half-Time", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {**listed, "groove": "half-time"}     # queued, soon audible
+    assert client.requests == [("state", {}), ("state", {}), ("set_groove", {"groove": "half-time"})]
+    assert main(["ctl", "grooves"]) == 0
+    assert capsys.readouterr().out == "> bossa  b\n  half-time  h\n"
+    assert main(["ctl", "groove", "bossa"]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_ctl_groove_failures_never_change_the_player(monkeypatch, capsys):
+    client = groove_client(monkeypatch)
+    for argv, code in ((["groove"], "invalid_request"), (["groove", "polka"], "not_found"),
+                       (["grooves", "x"], "invalid_request")):
+        assert main(["ctl", *argv, "--json"]) == 1
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == code
+    groove_client(monkeypatch, grooves=None)                   # a v0.2.0 player
+    assert main(["ctl", "grooves", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "unavailable"
+    assert "set_groove" not in [r[0] for r in client.requests]
+
+
+def test_help_lists_the_groove_commands(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    assert "ctl grooves" in out and "ctl groove NAME" in out

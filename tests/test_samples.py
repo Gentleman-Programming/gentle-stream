@@ -220,3 +220,8 @@ def test_a_note_renders_the_same_whatever_was_rendered_before(program):
         r.note(9, 128, 0, 36, 100, 0.05, 0.2)
         again = r.note(0, 0, program, 64, 90, 0.4, 0.3)
         assert np.array_equal(again, first)
+
+
+def test_the_lofi_reference_levels_never_replace_another_genres_own_voices():
+    """jazz and bossa nova merge them over their own levels, so a new lo-fi voice needs a name of its own."""
+    assert not set(samples.reference_rms()) & {"tap", "pedal", "ride", "shaker", "guitar", "vibes", "sax", "bass", "flute"}

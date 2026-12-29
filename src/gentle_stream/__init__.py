@@ -25,6 +25,10 @@ background playback:
   mood takes text; the others exit 1 when nothing is playing; add --json to any ctl command for one machine
   envelope).
 
+rhythm:
+  gentle-stream ctl grooves        list the grooves (rhythmic bases) of the current genre; > marks the one playing
+  gentle-stream ctl groove NAME    move the same piece to another groove at the next bar
+
 saved pieces and playlists (a saved piece plays the same notes again; only save, play-piece, play-playlist and
 an export of what is playing need the music on, and none of them starts it):
   gentle-stream ctl save [NAME] [--playlist NAME]    save the piece you are hearing
@@ -212,6 +216,7 @@ def _error(code: str, message: str) -> dict:
     return {"ok": False, "error": {"code": code, "message": message}}
 
 
+OLD_PLAYER = "the player is an older version: stop it and start it again"
 # ctl actions on the library: their arguments, and how many they take (None: any number, joined into a name)
 LIBRARY_ACTIONS = {
     "save": ("[NAME]", 0, None), "library": ("", 0, 0), "play-piece": ("ID", 1, 1), "play-playlist": ("NAME", 1, None),
@@ -229,7 +234,7 @@ def _audible() -> dict:
     now = player.request("state")["now"]
     player.detach()
     if now.get("seed") is None:
-        raise LibraryError("unavailable", "the player is an older version: stop it and start it again")
+        raise LibraryError("unavailable", OLD_PLAYER)
     return now
 
 
@@ -318,6 +323,8 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
 
     if (playlist is not None and action != "save") or ((output is not None or force) and action != "export"):
         return fail("invalid_request", "--playlist goes with save, -o and --force with export")
+    if action == "groove" and not value:
+        return fail("invalid_request", "groove needs a name (see ctl grooves)")
     # Local validation: bad volume, mood or extra arguments never reach the player or the model.
     mood = None
     if action == "volume":
@@ -330,7 +337,7 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
             return fail("invalid_request", "mood needs some text")
         if len(mood) > MOOD_MAX:
             return fail("invalid_request", f"mood is too long ({MOOD_MAX} characters max)")
-    elif value and action not in LIBRARY_ACTIONS:
+    elif value and action not in LIBRARY_ACTIONS and action != "groove":
         return fail("invalid_request", f"{action} takes no arguments")
 
     player = None
@@ -364,6 +371,21 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
             state = player.request("set_style", style=wanted)
             player.detach()
             return ok(_snapshot(state, wanted))
+        if action in ("grooves", "groove"):
+            now = player.request("state")["now"]
+            if now.get("grooves") is None:
+                raise LibraryError("unavailable", OLD_PLAYER)
+            current = now["groove"]
+            if action == "groove":
+                current = " ".join(value).lower()
+                if current not in [g["name"] for g in now["grooves"]]:
+                    raise LibraryError("not_found", "the current genre has no groove with that name")
+                player.request("set_groove", groove=current)
+            elif not as_json:
+                for g in now["grooves"]:
+                    print(f"{'>' if g['name'] == current else ' '} {g['name']}  {g['description']}")
+            player.detach()
+            return ok({"ok": True, "genre": now["style"]["genre"], "groove": current, "grooves": now["grooves"]})
         if action == "volume":
             state = player.request("set_volume", volume=percent / 100)
         else:
@@ -413,12 +435,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("devices", help="list the audio output devices")
     ctl_parser = sub.add_parser("ctl", help="control the music playing in the background")
     ctl_parser.add_argument("action",
-                            choices=("play", "pause", "toggle", "next", "stop", "status", "start", "volume", "mood",
+                            choices=("play", "pause", "toggle", "next", "stop", "status", "start", "volume", "mood", "grooves", "groove",
                                      *LIBRARY_ACTIONS))
     ctl_parser.add_argument("--json", action="store_true", dest="as_json",
                             help="print one JSON envelope (ok/error) for machines")
     ctl_parser.add_argument("value", nargs="*", metavar="ARG",
-                            help="volume: a whole percent 0-100; mood: the text to interpret; "
+                            help="volume: a whole percent 0-100; mood: the text to interpret; groove: NAME; "
                                  + "; ".join(f"{a}: {s[0]}" for a, s in LIBRARY_ACTIONS.items() if s[0]))
     ctl_parser.add_argument("--playlist", metavar="NAME", help="save: also add the piece to this playlist")
     ctl_parser.add_argument("-o", dest="output", metavar="FILE",

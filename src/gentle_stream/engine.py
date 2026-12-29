@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -66,6 +67,7 @@ class Engine:
         self._pending_seed: int | None = None
         self._pending_playlist: tuple[str, tuple[tuple[Style, int], ...]] | None = None
         self._pending_next = False
+        self._pending_groove: str | None = None
         self.playlist: str | None = None   # the name of the playlist being played
         self._pieces: tuple[tuple[Style, int], ...] = ()
         self._piece_at = 0
@@ -94,19 +96,24 @@ class Engine:
         """Play `style` from the next bar on: a new piece, or the one `seed` gives."""
         with self._lock:
             self._pending_style, self._pending_seed = style, seed
-            self._pending_playlist, self._pending_next = None, False
+            self._pending_playlist, self._pending_next, self._pending_groove = None, False, None
 
     def queue_playlist(self, name: str, pieces: Iterable[tuple[Style, int]]) -> None:
         """Play each (style, seed) of `pieces` whole, in order and around again, from the next bar on."""
         with self._lock:
             self._pending_playlist = name, tuple(pieces)
-            self._pending_style, self._pending_next = None, False
+            self._pending_style, self._pending_next, self._pending_groove = None, False, None
 
     def queue_next(self) -> None:
         """Start a new piece with the same mood (in a playlist, its next piece) from the next bar on."""
         with self._lock:
             if self._pending_style is None and self._pending_playlist is None:
                 self._pending_next = True
+
+    def queue_groove(self, groove: str) -> None:
+        """Play the same piece on another of its genre's grooves from the next bar on."""
+        with self._lock:
+            self._pending_groove = groove
 
     @property
     def backend(self) -> str:
@@ -137,8 +144,9 @@ class Engine:
         """Render the next bar as float32 stereo samples of shape (n, 2)."""
         with self._lock:
             style, seed, nxt = self._pending_style, self._pending_seed, self._pending_next
-            playlist = self._pending_playlist
+            playlist, groove = self._pending_playlist, self._pending_groove
             self._pending_style, self._pending_playlist, self._pending_next = None, None, False
+            self._pending_groove = None
         if style is not None:
             self.playlist = None
             self._start_piece(style, seed=seed)
@@ -152,6 +160,8 @@ class Engine:
             self._start_piece(style, seed=seed)
         elif nxt:
             self._start_piece(self.style.variation(self._root_rng))
+        if groove in self.genre.grooves:
+            self.style = self._piece.style = replace(self.style, groove=groove)
         self._schedule_bar()
         return self._output_bar()
 

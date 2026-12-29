@@ -1,7 +1,8 @@
 """Musical style: the parameters a mood prompt is translated into.
 
 Every field is bounded so that any input (an LLM answer included) yields a playable style. `genre` names one of
-the registered genres (`genres.NAMES`, lo-fi by default); `chords` and `lead` are four shared tone colours that each
+the registered genres (`genres.NAMES`, lo-fi by default); `groove` names one of that genre's rhythmic bases, or is
+empty: the genre's own patterns, as they were before grooves existed; `chords` and `lead` are four shared tone colours that each
 genre voices its own way, so presets and the model's answer schema stay the same across genres.
 """
 from __future__ import annotations
@@ -54,6 +55,16 @@ def is_seed(value) -> bool:
     return type(value) is int and value >= 0
 
 
+def groove_names(genre: str) -> tuple[str, ...]:
+    from .genres import get
+    return tuple(get(genre).grooves)
+
+
+def valid_groove(value, genre: str) -> str | None:
+    """The groove of `genre` that untrusted `value` names, or None."""
+    return _choice(value, groove_names(genre), None)
+
+
 def _choice(value, allowed, default):
     if isinstance(value, str):
         v = value.strip().lower()
@@ -81,6 +92,7 @@ class Style:
     vinyl: float = 0.5         # crackle amount
     space: float = 0.5         # room size/wetness
     lead_density: float = 0.5  # how often the motif plays
+    groove: str = ""           # one of the genre's grooves; empty: the genre's own patterns
 
     @classmethod
     def from_dict(cls, data: dict, base: Style | None = None) -> Style:
@@ -98,10 +110,11 @@ class Style:
         name = data.get("name", b.name)
         name = " ".join(str(name).split())[:40] or b.name
         mood = data.get("mood", b.mood)
+        genre = _choice(data.get("genre"), genre_names(), b.genre)
         return cls(
             name=name,
             mood=" ".join(str(mood).split())[:200],
-            genre=_choice(data.get("genre"), genre_names(), b.genre),
+            genre=genre,
             key=_choice(data.get("key"), KEYS, b.key),
             mode=_choice(data.get("mode"), tuple(MODES), b.mode),
             bpm=round(_clamp(data.get("bpm"), 50, 140, b.bpm), 1),
@@ -115,6 +128,7 @@ class Style:
             vinyl=_clamp(data.get("vinyl"), 0, 1, b.vinyl),
             space=_clamp(data.get("space"), 0, 1, b.space),
             lead_density=_clamp(data.get("lead_density"), 0, 1, b.lead_density),
+            groove=valid_groove(data.get("groove"), genre) or valid_groove(b.groove, genre) or "",
         )
 
     def to_dict(self) -> dict:

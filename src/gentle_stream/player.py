@@ -226,6 +226,13 @@ class Player:
         """The new style starts at the next rendered bar, after the audio already buffered."""
         self.engine.queue_style(style)
 
+    def set_groove(self, groove: str) -> None:
+        """The same piece moves to `groove` at the next rendered bar. ValueError when its genre does not have it."""
+        genre = self.engine.genre
+        if groove not in genre.grooves:
+            raise ValueError(f"{genre.name} has no groove {groove!r}")
+        self.engine.queue_groove(groove)
+
     def next(self) -> None:
         """A new piece with the same mood (in a playlist, its next piece), right away."""
         self._start_now(self.engine.queue_next)

@@ -200,3 +200,42 @@ def test_usage_formats_compactly_and_adds_up():
     assert (total.input, total.output, total.total) == (18069, 714, 35383)
     assert total.cost_usd == pytest.approx(0.0015139)
     assert total.format() == "35.4k tokens · $0.0015"
+
+
+# ------------------------------------------------------------ grooves
+def test_the_prompt_describes_the_grooves_and_asks_for_another_one(fake):
+    from gentle_stream.genres import REGISTRY
+
+    run, argv = fake
+    GentleShell(binary=str(run('{"name": "x"}'))).interpret("calm", Style(groove="bossa"))
+    prompt = argv()[-1]
+    assert '"groove": "bossa"' in prompt                        # the model knows which one is playing
+    for name, groove in REGISTRY["lofi"].grooves.items():
+        assert f"{name} = {groove.description}" in prompt
+    assert "choose a groove different from the current one" in prompt
+    assert "unless the request asks to keep the rhythm" in prompt
+    assert "tempo and rhythm" in prompt and "follow the mood" in prompt
+
+
+def test_the_groove_the_model_chooses_is_played_even_the_current_one(fake):
+    run, _ = fake
+    for answer in ("half-time", "bossa"):                       # the current one: asked to keep the rhythm
+        s = GentleShell(binary=str(run(json.dumps({"groove": answer})))).interpret("x", Style(groove="bossa"))
+        assert s.groove == answer
+
+
+@pytest.mark.parametrize("answer", [{}, {"groove": "polka"}, {"groove": ""}, {"groove": None}])
+@pytest.mark.parametrize("current", ["", "bossa"])
+def test_without_a_valid_groove_a_new_mood_gets_a_different_one(fake, answer, current):
+    from gentle_stream.genres import REGISTRY
+
+    run, _ = fake
+    shell = GentleShell(binary=str(run(json.dumps(answer))))
+    chosen = {shell.interpret("rainy night", Style(groove=current)).groove for _ in range(6)}
+    assert chosen <= set(REGISTRY["lofi"].grooves) - {current}
+
+
+def test_a_genre_without_grooves_gets_none(fake):
+    run, _ = fake
+    s = GentleShell(binary=str(run('{"genre": "jazz", "groove": "bossa"}'))).interpret("x", Style(groove="bossa"))
+    assert (s.genre, s.groove) == ("jazz", "")
