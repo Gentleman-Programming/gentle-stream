@@ -9,7 +9,7 @@
 
 <p>
 <img src="https://img.shields.io/badge/Python-3.13-F095C8?style=for-the-badge&labelColor=1A1218" alt="Python 3.13">
-<img src="https://img.shields.io/badge/genres-14-F095C8?style=for-the-badge&labelColor=1A1218" alt="14 genres">
+<img src="https://img.shields.io/badge/genres-20-F095C8?style=for-the-badge&labelColor=1A1218" alt="20 genres">
 <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-D7A0B8?style=for-the-badge&labelColor=1A1218" alt="Platform: macOS · Linux">
 <a href="LICENSE"><img src="https://img.shields.io/badge/MIT-D7A0B8?style=for-the-badge&labelColor=1A1218" alt="License: MIT"></a>
 </p>
@@ -57,9 +57,9 @@ Before your first request, and wherever a score says nothing, a composer plans e
 
 ---
 
-### Fourteen genres — Lo-fi by default
+### Twenty genres — Lo-fi by default
 
-Lo-fi, ambient, chiptune, synthwave, jazz, rock/metal, electro, electro house, cumbia, dubstep, orchestral, boom bap, bossa nova and tango. The model picks the genre from your mood, or you name it (*"jazz for a rainy night"*). Each genre has its own voices, rhythmic treatment, drum patterns and master chain, and they all share the same composer. See [Genres](#genres).
+Lo-fi, ambient, chiptune, synthwave, jazz, rock/metal, electro, electro house, cumbia, dubstep, orchestral, boom bap, bossa nova, tango, hip hop, trap, chill electronic, lo-fi trap, electro trap and reggaeton. The model picks the genre from your mood, or you name it (*"jazz for a rainy night"*). Each genre has its own voices, rhythmic treatment, drum patterns and master chain, and they all share the same composer. See [Genres](#genres).
 
 ---
 
@@ -390,6 +390,12 @@ The genre is part of the style: it shows on the details line, survives `n` and i
 | `boombap` | 90s boom bap: hard dusty kick, cracking snare on 2 and 4, swung 16ths, chopped piano/rhodes/vibes stabs, upright or finger bass, sparse hook, vinyl and tape | 84–96 bpm | Piano, rhodes, vibraphone, jazz guitar, acoustic and finger bass, Room kit kick, Standard kit snare, side stick and hats |
 | `bossanova` | Nylon guitar batida felt in two, maj7/ninth harmony with chromatic approach chords, upright bass, cross-stick clave and shaker, soft flute, vibraphone or sax melody | 120–140 bpm | Nylon guitar, piano, rhodes, strings, flute, vibraphone, tenor sax, acoustic bass, side stick, maracas and the Jazz kit kick; the brush swirl stays synthesized |
 | `tango` | Argentine tango: marcato in 4 and the 3-3-2 sincopa on piano, double bass and strings, string arrastres and chops instead of drums, bandoneon and violin melodies, minor-key drama with swells; warm room | 60–70 bpm (half notes, a quarter of about 120–140) | Piano, Tango Accordion (bandoneon), nylon guitar, acoustic bass, violin, strings; the chop stays synthesized |
+| `hiphop` | Modern, clean rap beat: 808 kit with the snare on 2 and 4, long warm keys, round sub bass; no dust or chopped samples (that is `boombap`) | 78–100 bpm | Piano, rhodes, nylon, pad and the TR-808 kit; the sub stays synthesized |
+| `trap` | Half-time snare, fast hi-hat rolls, deep tuned 808 bass under dark keys | 110–140 bpm | Piano, rhodes, nylon, pad and the TR-808 kit; the 808 bass stays synthesized |
+| `chill_electronic` | Soft electronic music: a gentle four-on-the-floor pulse, mellow synth chords, airy melodies, sub bass; clean, no crackle | 80–110 bpm | Square Lead, E. Piano, Charang, Synth Strings, Saw Lead and the TR-808 kit; the sub stays synthesized |
+| `lofi_trap` | Trap drums and 808 bass under warm, dusty lo-fi keys on tape | 90–120 bpm | As `trap` |
+| `electro_trap` | Trap drums and 808 bass under robotic synth stabs and leads | 110–140 bpm | Square and Saw Lead, E. Piano, Charang, Synth Strings and the TR-808 kit; the 808 bass stays synthesized |
+| `reggaeton` | Syncopated dembow kick with clap and snare on 2 and 4, off-beat guitar or key chops, round syncopated bass | 85–110 bpm | Nylon guitar, E. Piano, Square and Saw Lead, Synth Strings, Synth Bass and the TR-808 kit |
 
 `rock` covers metal too: with busy drums at energy 0.7 or more it switches to 16th-note chugs and gallops, double kick and china accents.
 
@@ -425,7 +431,7 @@ A request for new music comes back as a song. The model is told the key, tempo, 
 | :--- | :--- |
 | `lofi`, `jazz`, `bossanova` | Everything. In jazz it swings; without `bass`, `comp` or drums in the score, jazz walks and comps, and bossa nova plays its batida and clave |
 | `ambient` | Melody, harmony, form, comp over the pads, and a sustained bass on the chord roots; no drums |
-| The other ten | Form, energy, harmony and melody, with their own chord rhythm, bass and drums |
+| The other sixteen | Form, energy, harmony and melody, with their own chord rhythm, bass and drums |
 
 ### Grooves
 

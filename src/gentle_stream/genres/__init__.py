@@ -4,14 +4,15 @@
 """
 from __future__ import annotations
 
-from . import (ambient, boombap, bossanova, chiptune, cumbia, dubstep, electro, electrohouse, jazz, lofi, orchestral, rock,
-               synthwave, tango)
+from . import (ambient, boombap, bossanova, chill_electronic, chiptune, cumbia, dubstep, electro, electro_trap, electrohouse,
+               hiphop, jazz, lofi, lofi_trap, orchestral, reggaeton, rock, synthwave, tango, trap)
 from .base import Genre, Master, Piece
 
 DEFAULT = "lofi"
 REGISTRY: dict[str, Genre] = {m.GENRE.name: m.GENRE for m in (lofi, ambient, chiptune, synthwave, jazz, rock, electro,
                                                               electrohouse, cumbia, dubstep, orchestral, boombap,
-                                                              bossanova, tango)}
+                                                              bossanova, tango, hiphop, trap, chill_electronic,
+                                                              lofi_trap, electro_trap, reggaeton)}
 NAMES = tuple(REGISTRY)
 
 
