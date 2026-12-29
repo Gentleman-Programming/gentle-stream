@@ -38,10 +38,10 @@ def test_reggaeton_has_an_original_dembow_and_guitar_colour():
         events = piece.events
         if 'drums' in plan.layers:
             drum_bars += 1
-            assert [t for name, t, _, _ in events if name == 'snare'] == [1.0, 3.0]
-            assert [t for name, t, _, _ in events if name == 'clap'] == [1.0, 3.0]
+            assert [t for name, t, _, _ in events if name == 'snare'] == [0.75, 1.5, 2.75, 3.5]
+            assert [t for name, t, _, _ in events if name == 'clap'] == [0.75, 1.5, 2.75, 3.5]
             kicks = [t for name, t, _, _ in events if name == 'kick']
-            assert kicks[0] == 0 and any(t % 1 for t in kicks)
+            assert {0, 1, 2, 3} <= set(kicks)
             assert [t for name, t, _, _ in events if name == 'hat']
         else:
             assert not {'kick', 'snare', 'clap', 'hat'} & {name for name, *_ in events}

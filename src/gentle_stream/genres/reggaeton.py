@@ -11,10 +11,11 @@ from .electro import Instruments as ElectroInstruments, SampledVoices as Electro
 from .electro import ElectroGenre
 from .lofi import Instruments as StringInstruments
 
-# Two-bar dembow variations on a 16th grid; never a four-on-the-floor kick.
-KICKS = (((0, 7, 8, 14), (0, 6, 8, 15)), ((0, 6, 8, 14), (0, 7, 8, 14)))
+# The dembow on a 16th grid: a kick on every beat and the snare in 3-3-2 against it.
+SNARES = (3, 6, 11, 14)
+KICKS = (((0, 4, 8, 12), (0, 4, 8, 12)), ((0, 4, 8, 12), (0, 4, 8, 12, 15)))
 CHOPS = ((2, 6, 10, 14), (2, 7, 10, 14))
-BASS = ((0, 6, 8, 14), (0, 7, 8, 14))
+BASS = ((0, 6, 8, 14), (0, 3, 6, 8, 11, 14))
 
 
 class Instruments(ElectroInstruments):
@@ -42,7 +43,7 @@ class SampledVoices(ElectroSamples):
 
 class ReggaetonGenre(ElectroGenre):
     name = 'reggaeton'
-    description = 'reggaeton: dembow kick and backbeat, off-beat guitar and key chops, round syncopated bass, made to dance'
+    description = 'reggaeton: dembow beat (kick on every beat, snare in 3-3-2), off-beat guitar and key chops, round syncopated bass, made to dance'
     bpm = (85, 110)
     modes = ('minor', 'major', 'dorian')
     voices = {'piano': 'short keyboard chops / synth lead', 'rhodes': 'electric piano chops / square lead',
@@ -108,14 +109,14 @@ class ReggaetonGenre(ElectroGenre):
         level = (0.65 if style.drums == 'soft' else 1.0) * (0.8 + 0.3 * p.energy)
         for position in piece.state['kicks'][p.bar % 2]:
             add(ins.kick(), position * step, 0, 0.42 * level)
-        for position in (4, 12):
+        for position in SNARES:
             add(ins.snare(), position * step, 0.06, 0.27 * level)
             add(ins.clap(), position * step, -0.06, 0.33 * level)
         for position in range(0, 16, 2):
             delay = style.swing * step * 2 if position % 4 else 0
             add(ins.hat(), position * step + delay, -0.2, (0.12 if position % 4 else 0.15) * level)
         if style.drums == 'busy' and p.energy >= 0.65:
-            for position in (3, 11):
+            for position in (7, 13):
                 add(ins.rim(), position * step, 0.25, 0.08 * level)
 
 

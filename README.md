@@ -395,7 +395,7 @@ The genre is part of the style: it shows on the details line, survives `n` and i
 | `chill_electronic` | Soft electronic music: a gentle four-on-the-floor pulse, mellow synth chords, airy melodies, sub bass; clean, no crackle | 80–110 bpm | Square Lead, E. Piano, Charang, Synth Strings, Saw Lead and the TR-808 kit; the sub stays synthesized |
 | `lofi_trap` | Trap drums and 808 bass under warm, dusty lo-fi keys on tape | 90–120 bpm | As `trap` |
 | `electro_trap` | Trap drums and 808 bass under robotic synth stabs and leads | 110–140 bpm | Square and Saw Lead, E. Piano, Charang, Synth Strings and the TR-808 kit; the 808 bass stays synthesized |
-| `reggaeton` | Syncopated dembow kick with clap and snare on 2 and 4, off-beat guitar or key chops, round syncopated bass | 85–110 bpm | Nylon guitar, E. Piano, Square and Saw Lead, Synth Strings, Synth Bass and the TR-808 kit |
+| `reggaeton` | Dembow: kick on every beat, snare and clap in 3-3-2, off-beat guitar or key chops, round syncopated bass | 85–110 bpm | Nylon guitar, E. Piano, Square and Saw Lead, Synth Strings, Synth Bass and the TR-808 kit |
 
 `rock` covers metal too: with busy drums at energy 0.7 or more it switches to 16th-note chugs and gallops, double kick and china accents.
 
