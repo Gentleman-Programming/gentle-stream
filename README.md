@@ -109,7 +109,7 @@ Only describing a mood calls a model. The status line shows what that call used,
 **Install as a command**
 
 ```bash
-uv tool install 'gentle-stream[samples] @ git+https://github.com/Gentleman-Programming/gentle-stream@v0.2.0'
+uv tool install 'gentle-stream[samples] @ git+https://github.com/Gentleman-Programming/gentle-stream@v0.3.0'
 gentle-stream
 ```
 
