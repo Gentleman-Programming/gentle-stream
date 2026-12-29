@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -659,3 +661,19 @@ def test_help_lists_the_groove_commands(capsys):
         main(["--help"])
     out = capsys.readouterr().out
     assert "ctl grooves" in out and "ctl groove NAME" in out
+
+
+@pytest.mark.parametrize("playing", [False, True])
+def test_ctl_does_not_load_the_audio_stack(runtime, playing):
+    """Desktop polls `ctl status` every few seconds: numpy and scipy alone cost seconds of CPU on many cores."""
+    from gentle_stream import client
+
+    if playing:
+        client.ensure().detach()
+    code = ("import sys; from gentle_stream import main; code = main(['ctl', 'status', '--json']); "
+            "print(sorted({'numpy', 'scipy', 'sounddevice'} & set(sys.modules))); sys.exit(code)")
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert (run.returncode, run.stderr) == (0, "")
+    envelope, loaded = run.stdout.splitlines()
+    assert json.loads(envelope)["running"] is playing
+    assert loaded == "[]"

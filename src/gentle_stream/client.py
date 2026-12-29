@@ -8,6 +8,9 @@ so the app does not know which one it has.
 State is cached: `spectrum()` polls it (the TUI calls it on every frame) and every control refreshes it, so `now`,
 `playing` and `volume` are never more than one frame old and cost no round trip. When the player goes away,
 controls do nothing and `spectrum()` raises `PlayerGone`, which the TUI takes as its cue to leave.
+
+`gentle-stream ctl` runs as a new process per command, and Gentle Shell polls it: nothing here may import numpy or
+the engine at module level or while connecting. Only `now`, `style` and `spectrum()` load them, when they are used.
 """
 from __future__ import annotations
 
@@ -19,13 +22,16 @@ import sys
 import threading
 import time
 from multiprocessing.connection import AuthenticationError, Client
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from . import daemon
-from .audio_devices import Device
-from .player import NowPlaying, settle
-from .style import Style
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from .audio_devices import Device
+    from .player import NowPlaying
+    from .style import Style
 
 STARTUP_TIMEOUT = 30.0   # spawn to ready: imports, engine setup and the first rendered bar
 STOP_TIMEOUT = 10.0
@@ -119,7 +125,7 @@ class PlayerClient:
     def __init__(self, conn):
         self._conn = conn
         self._lock = threading.Lock()   # the UI thread polls while a worker may send a style
-        self._shown = np.zeros(0)
+        self._shown: np.ndarray | None = None   # the spectrum columns of the last frame
         self._update(self.request("state"))
 
     # ------------------------------------------------------------ transport
@@ -148,13 +154,10 @@ class PlayerClient:
             self._conn = None
 
     def _update(self, state: dict) -> None:
-        now = state["now"]
+        self._state = state
         self.pid = state["pid"]
         self.playing, self.volume, self.level = state["playing"], state["volume"], state["level"]
         self.backend = state["backend"]
-        self.now = NowPlaying(Style.from_dict(now["style"]), now["piece"], now["bar"],
-                              now.get("seed"), now.get("playlist"))   # a v0.2.0 player answers neither
-        self.style = Style.from_dict(state["style"])   # rendered, maybe not audible yet: the base for a mood
         self.recent = tuple(state.get("recent", ()))    # an older player does not answer it
         self.device, self.device_missing = state.get("device"), state.get("device_missing")
 
@@ -166,6 +169,22 @@ class PlayerClient:
 
     # ------------------------------------------------------------ Player interface
     @property
+    def now(self) -> NowPlaying:
+        from .player import NowPlaying
+        from .style import Style
+
+        now = self._state["now"]
+        return NowPlaying(Style.from_dict(now["style"]), now["piece"], now["bar"],
+                          now.get("seed"), now.get("playlist"))   # a v0.2.0 player answers neither
+
+    @property
+    def style(self) -> Style:
+        """Rendered, maybe not audible yet: the base for a mood."""
+        from .style import Style
+
+        return Style.from_dict(self._state["style"])
+
+    @property
     def gone(self) -> bool:
         return self._conn is None
 
@@ -173,9 +192,14 @@ class PlayerClient:
         """Already playing: the player opened the audio before we could attach."""
 
     def spectrum(self, bands: int = 32) -> np.ndarray:
+        import numpy as np
+
+        from .player import settle
+
         state = self.request("state", bands=bands)
         self._update(state)
-        self._shown = settle(np.asarray(state["spectrum"], dtype=float), self._shown)
+        level = np.asarray(state["spectrum"], dtype=float)
+        self._shown = level if self._shown is None else settle(level, self._shown)
         return self._shown
 
     def play(self) -> None:
@@ -198,6 +222,8 @@ class PlayerClient:
 
     def devices(self) -> list[Device]:
         """The audio output devices, as the player sees them; raises PlayerError when they cannot be listed."""
+        from .audio_devices import Device
+
         answer = self._call("devices")
         self._update(answer["state"])
         return [Device(**d) for d in answer["devices"]]

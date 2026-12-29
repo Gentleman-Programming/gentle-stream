@@ -26,18 +26,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import presets
+from .errors import LibraryError
 from .style import Style, is_seed
 
 VERSION = 1
-
-
-class LibraryError(Exception):
-    """A request the library cannot fulfil. The message is fixed text, safe for machines; `detail` adds the path or
-    the cause for the terminal. `code`: not_found, invalid_request, exists (an export) or unavailable."""
-
-    def __init__(self, code: str, message: str, detail: str | None = None):
-        super().__init__(message)
-        self.code, self.detail = code, detail
 
 
 @dataclass(frozen=True)

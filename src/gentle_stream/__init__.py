@@ -229,7 +229,7 @@ LIBRARY_ACTIONS = {
 def _audible() -> dict:
     """The player's `now`: the piece being heard, with its seed."""
     from .client import connect
-    from .library import LibraryError
+    from .errors import LibraryError
 
     player = connect()
     now = player.request("state")["now"]
@@ -344,7 +344,7 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
     player = None
     try:
         from .client import NoPlayer, PlayerError, PlayerGone, connect, ensure
-        from .library import LibraryError
+        from .errors import LibraryError
         if action in LIBRARY_ACTIONS:
             envelope, text = _library(action, value, playlist, output, force)
             if text is not None and not as_json:
