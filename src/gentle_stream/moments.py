@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -23,6 +24,9 @@ from . import genres
 from .composer import Section
 from .style import Style
 from .synth import SR
+
+if TYPE_CHECKING:
+    from .export import Rendered
 
 KINDS = ("epic", "suspense")
 MIN_SECONDS, MAX_SECONDS = 5.0, 300.0
@@ -183,8 +187,8 @@ def render(kind: str, seconds: float = DEFAULT_SECONDS, style: Style | None = No
     return Moment(x.astype(np.float32), sr, p, style, seed, engine.backend)
 
 
-def write_wav(path: str | Path, moment: Moment) -> Path:
-    """16-bit stereo PCM at the moment's sample rate."""
+def write_wav(path: str | Path, moment: Moment | Rendered) -> Path:
+    """16-bit stereo PCM at the sample rate of a moment, or of an exported piece."""
     from scipy.io import wavfile
 
     path = Path(path)

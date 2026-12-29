@@ -25,6 +25,17 @@ background playback:
   mood takes text; the others exit 1 when nothing is playing; add --json to any ctl command for one machine
   envelope).
 
+saved pieces and playlists (a saved piece plays the same notes again; only save, play-piece, play-playlist and
+an export of what is playing need the music on, and none of them starts it):
+  gentle-stream ctl save [NAME] [--playlist NAME]    save the piece you are hearing
+  gentle-stream ctl library                          list the saved pieces, with their ids, and the playlists
+  gentle-stream ctl play-piece ID                    play a saved piece now; the next ones are new, with its mood
+  gentle-stream ctl play-playlist NAME               play each of its pieces whole, in order and around again
+  gentle-stream ctl rename ID NAME, ctl delete ID
+  gentle-stream ctl playlist-add ID NAME, ctl playlist-remove ID NAME, ctl playlist-delete NAME
+  gentle-stream ctl export [ID] [-o FILE] [--force]  write a saved piece, or the one you are hearing, to a WAV file
+  They live in $XDG_CONFIG_HOME/gentle-stream/library.json (default ~/.config/gentle-stream/).
+
 saved prompts live in $XDG_CONFIG_HOME/gentle-stream/presets.json (default ~/.config/gentle-stream/).
 
 audio output:
@@ -201,8 +212,93 @@ def _error(code: str, message: str) -> dict:
     return {"ok": False, "error": {"code": code, "message": message}}
 
 
+# ctl actions on the library: their arguments, and how many they take (None: any number, joined into a name)
+LIBRARY_ACTIONS = {
+    "save": ("[NAME]", 0, None), "library": ("", 0, 0), "play-piece": ("ID", 1, 1), "play-playlist": ("NAME", 1, None),
+    "rename": ("ID NAME", 2, None), "delete": ("ID", 1, 1), "playlist-add": ("ID NAME", 2, None),
+    "playlist-remove": ("ID NAME", 2, None), "playlist-delete": ("NAME", 1, None), "export": ("[ID]", 0, 1),
+}
+
+
+def _audible() -> dict:
+    """The player's `now`: the piece being heard, with its seed."""
+    from .client import connect
+    from .library import LibraryError
+
+    player = connect()
+    now = player.request("state")["now"]
+    player.detach()
+    if now.get("seed") is None:
+        raise LibraryError("unavailable", "the player is an older version: stop it and start it again")
+    return now
+
+
+def _library(action: str, value: list[str], playlist: str | None, output: str | None,
+             force: bool) -> tuple[dict, str | None]:
+    """Run a ctl action on the library: its JSON envelope, and what a terminal shows instead."""
+    from pathlib import Path
+
+    from .client import connect
+    from .library import Library, LibraryError
+    from .style import Style
+
+    shape, least, most = LIBRARY_ACTIONS[action]
+    if len(value) < least or (most is not None and len(value) > most):
+        raise LibraryError("invalid_request", f"usage: ctl {action} {shape}".rstrip())
+    lib, text, piece = Library(), None, None
+    if action in ("play-piece", "play-playlist"):
+        if action == "play-piece":
+            saved = lib.get(value[0])
+            args = {"style": saved.style.to_dict(), "seed": saved.seed}
+        else:
+            name, pieces = lib.playlist(" ".join(value))
+            if not pieces:
+                raise LibraryError("invalid_request", "the playlist is empty")
+            args = {"name": name, "pieces": [{"style": p.style.to_dict(), "seed": p.seed} for p in pieces]}
+        player = connect()
+        state = player.request(action.replace("-", "_"), **args)
+        player.detach()
+        return _snapshot(state), None
+    if action == "export":
+        if value:
+            saved = lib.get(value[0])
+            style, seed = saved.style, saved.seed
+        else:
+            now = _audible()
+            style, seed = Style.from_dict(now["style"]), now["seed"]
+        from .export import export   # imported late: only an export renders
+
+        safe = "".join(c if c.isalnum() or c in " -_" else "-" for c in style.name)
+        path = Path(output or f"{safe}-{seed}.wav").absolute()
+        seconds = export(path, style, seed, force)
+        return ({"ok": True, "file": str(path), "name": style.name, "seconds": round(seconds, 2)},
+                f"wrote {path} · {seconds:.0f} s · {style.genre} · seed {seed}")
+    if action == "save":
+        now = _audible()
+        piece = lib.save(Style.from_dict(now["style"]), now["seed"], now["engine"], " ".join(value) or None, playlist)
+        text = f"saved “{piece.name}” ({piece.id})"
+    elif action == "rename":
+        lib.rename(value[0], " ".join(value[1:]))
+    elif action == "delete":
+        lib.delete(value[0])
+    elif action == "playlist-add":
+        lib.add(value[0], " ".join(value[1:]))
+    elif action == "playlist-remove":
+        lib.remove(value[0], " ".join(value[1:]))
+    elif action == "playlist-delete":
+        lib.delete_playlist(" ".join(value))
+    pieces, playlists = lib.pieces(), lib.playlists()
+    if action == "library":
+        names = {p.id: p.name for p in pieces}
+        text = "\n".join([f"{p.id}  {p.name} · {p.style.summary()}" for p in pieces]
+                         + [f"{g.name}: {', '.join(names[i] for i in g.pieces)}" for g in playlists]) or "no saved pieces"
+    return ({"ok": True, **({"piece": piece.to_dict()} if piece else {}), "pieces": [p.to_dict() for p in pieces],
+             "playlists": [g.to_dict() for g in playlists]}, text)
+
+
 def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
-        gentle_shell: str = "gentle-shell", model: str | None = None) -> int:
+        gentle_shell: str = "gentle-shell", model: str | None = None, playlist: str | None = None,
+        output: str | None = None, force: bool = False) -> int:
     """Control the background player; with `--json`, print one machine envelope and exit non-zero on error."""
     value = list(value or [])
 
@@ -220,6 +316,8 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
             print(json.dumps(legacy, ensure_ascii=False))
         return 0
 
+    if (playlist is not None and action != "save") or ((output is not None or force) and action != "export"):
+        return fail("invalid_request", "--playlist goes with save, -o and --force with export")
     # Local validation: bad volume, mood or extra arguments never reach the player or the model.
     mood = None
     if action == "volume":
@@ -232,12 +330,18 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
             return fail("invalid_request", "mood needs some text")
         if len(mood) > MOOD_MAX:
             return fail("invalid_request", f"mood is too long ({MOOD_MAX} characters max)")
-    elif value:
+    elif value and action not in LIBRARY_ACTIONS:
         return fail("invalid_request", f"{action} takes no arguments")
 
     player = None
     try:
         from .client import NoPlayer, PlayerError, PlayerGone, connect, ensure
+        from .library import LibraryError
+        if action in LIBRARY_ACTIONS:
+            envelope, text = _library(action, value, playlist, output, force)
+            if text is not None and not as_json:
+                print(text)
+            return ok(envelope)
         player = ensure() if action == "start" else connect()
         if action in ("status", "start"):
             state = player.request("state")
@@ -266,6 +370,8 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
             state = player.request(action)
         player.detach()
         return ok(_snapshot(state))
+    except LibraryError as e:
+        return fail(e.code, str(e), e.detail)
     except NoPlayer:
         if action == "status":
             return ok({"ok": True, "running": False}, {"running": False})
@@ -307,11 +413,17 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("devices", help="list the audio output devices")
     ctl_parser = sub.add_parser("ctl", help="control the music playing in the background")
     ctl_parser.add_argument("action",
-                            choices=("play", "pause", "toggle", "next", "stop", "status", "start", "volume", "mood"))
+                            choices=("play", "pause", "toggle", "next", "stop", "status", "start", "volume", "mood",
+                                     *LIBRARY_ACTIONS))
     ctl_parser.add_argument("--json", action="store_true", dest="as_json",
                             help="print one JSON envelope (ok/error) for machines")
     ctl_parser.add_argument("value", nargs="*", metavar="ARG",
-                            help="volume: a whole percent 0-100; mood: the text to interpret")
+                            help="volume: a whole percent 0-100; mood: the text to interpret; "
+                                 + "; ".join(f"{a}: {s[0]}" for a, s in LIBRARY_ACTIONS.items() if s[0]))
+    ctl_parser.add_argument("--playlist", metavar="NAME", help="save: also add the piece to this playlist")
+    ctl_parser.add_argument("-o", dest="output", metavar="FILE",
+                            help="export: output WAV (default: <name>-<seed>.wav here)")
+    ctl_parser.add_argument("--force", action="store_true", help="export: replace a file that already exists")
     mom = sub.add_parser("moment", help="render a finite piece for a moment (epic, suspense) to a WAV file",
                          description="Render music for a moment: a finite piece with an arc and an exact duration.",
                          epilog=MOMENT_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -327,7 +439,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "moment":
         return moment(args)
     if args.command == "ctl":
-        return ctl(args.action, args.as_json, args.value, args.gentle_shell, args.model)
+        return ctl(args.action, args.as_json, args.value, args.gentle_shell, args.model, args.playlist,
+                   args.output, args.force)
     if args.command == "devices":
         return devices()
     if args.command == "setup-samples":

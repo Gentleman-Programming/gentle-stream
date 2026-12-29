@@ -75,6 +75,12 @@ Press `s` to save what is playing under a name. gentle-stream stores the prompt 
 
 ---
 
+### Saved pieces — The same notes again
+
+`gentle-stream ctl save` keeps the very piece you are hearing: its style **and its seed**, so it plays the same notes again. Put pieces in playlists, or export one to a WAV file. See [Saved pieces and playlists](#saved-pieces-and-playlists).
+
+---
+
 ### Token-aware — You see what each mood costs
 
 Only describing a mood calls a model. The status line shows what that call used, and the model line keeps a running total for the session. Everything else costs zero tokens. See [Token usage](#token-usage).
@@ -236,13 +242,13 @@ Fields, in order: `ok` (always `true` on success), `running`, `playing`, `volume
 {"ok": false, "error": {"code": "nothing_playing", "message": "nothing is playing"}}
 ```
 
-The error codes are `nothing_playing`, `invalid_request` and `unavailable`; messages are fixed text with no keys, socket paths, tokens or tracebacks.
+The error codes are `nothing_playing`, `invalid_request` and `unavailable`, plus `not_found` and `exists` for the [library commands](#saved-pieces-and-playlists); messages are fixed text with no keys, socket paths, tokens or tracebacks.
 
 **Volume** is a whole percentage `0`–`100` (mapped to the player's 0.0–1.0 gain). Non-numeric, out-of-range or extra arguments are rejected as `invalid_request` before the player is ever contacted.
 
 **Mood** takes the rest of the line as text (spaces and Unicode preserved); it must be non-empty and at most 200 characters. It is synchronous: `ctl mood` waits for Gentle Shell to interpret the text with the chosen model (one model call — the only thing that spends tokens — using the same interpretation as the TUI's mood prompt), then queues the resulting style at the next bar. The response reflects the queued style immediately, before it is audible. A failed interpretation returns `unavailable` and leaves the music untouched.
 
-**Start** starts the background player when none is running, or attaches to the one already playing, through the same owner the TUI uses (`client.ensure`). It may open the audio device, but it makes **no model call** — mood interpretation stays a separate `ctl mood` call. If the player cannot be started (for example, the audio output cannot be opened), it exits `1` with the safe `unavailable` envelope. `start` is the only `ctl` action that spawns: `status`, `play`, `pause`, `toggle`, `next`, `stop` and `volume` keep attaching only and never start a player.
+**Start** starts the background player when none is running, or attaches to the one already playing, through the same owner the TUI uses (`client.ensure`). It may open the audio device, but it makes **no model call** — mood interpretation stays a separate `ctl mood` call. If the player cannot be started (for example, the audio output cannot be opened), it exits `1` with the safe `unavailable` envelope. `start` is the only `ctl` action that spawns: `status`, `play`, `pause`, `toggle`, `next`, `stop`, `volume` and the library commands never start a player.
 
 The player listens on a Unix socket in a private directory (`$XDG_RUNTIME_DIR/gentle-stream`, default `~/.cache/gentle-stream/run`, mode `0700`), authenticated with a random key in a `0600` file. A player that crashed is detected and replaced on the next start. If the audio output cannot be opened, `gentle-stream` prints the error and exits with `1`.
 
@@ -291,6 +297,7 @@ model: claude-bridge/claude-haiku-5-5 · session: 35.4k tokens · $0.0015
 | Describing a mood (`/`, `--mood`, or `ctl mood`) | **Yes** — the only thing that does |
 | Playback, `space`, `n`, volume, output device, `ctl status`/`start`/`play`/`pause`/`toggle`/`next`/`stop`/`volume` | No |
 | Saving (`s`) or applying (`p`) a prompt | No |
+| Saving, playing or exporting a piece, playlists | No |
 | Failed or cancelled requests | Add nothing to the total |
 
 The cost is the one Gentle Shell reports, in US dollars. Providers used through a subscription (such as `claude-bridge`) report `$0.0000`. Opening the model picker runs `gentle-shell -- --list-models`, which lists models without calling one.
@@ -309,6 +316,48 @@ The cost is the one Gentle Shell reports, in US dollars. Providers used through 
 | **File** | `~/.config/gentle-stream/presets.json` (or `$XDG_CONFIG_HOME/gentle-stream/presets.json`) |
 | **Format** | Plain JSON with the prompt and its musical parameters, rewritten atomically |
 | **Safety** | An unreadable file is reported and never overwritten; invalid entries are skipped; every value is validated like a model answer, so a hand-edited file still plays |
+
+<div align="right"><a href="#top">Back to top</a></div>
+
+<div align="center"><img src="https://raw.githubusercontent.com/Gentleman-Programming/gentle-ai/main/docs/assets/brand/rose.png" width="28" alt="" /></div>
+
+## Saved pieces and playlists
+
+A saved prompt brings back the sound with new notes; a saved **piece** plays the same notes again, because it also keeps the seed. Pieces are saved from the terminal or by an app, and can be grouped in playlists.
+
+```bash
+gentle-stream ctl save "Late café" --playlist "Night work"   # the piece you are hearing right now
+gentle-stream ctl library                                    # saved pieces with their ids, and the playlists
+gentle-stream ctl play-piece 1f6c1ca5313a
+gentle-stream ctl play-playlist "Night work"
+gentle-stream ctl export 1f6c1ca5313a -o late-cafe.wav       # without an id: the piece you are hearing
+```
+
+| Command | Meaning | `--json` answer |
+| :--- | :--- | :--- |
+| `ctl save [NAME] [--playlist NAME]` | Save the audible piece, named like it unless you say otherwise; `--playlist` also adds it there | `piece` and the library |
+| `ctl library` | List the saved pieces and the playlists | the library |
+| `ctl play-piece ID` | Play a saved piece right away, with the same notes; the pieces after it are new, with its mood | snapshot |
+| `ctl play-playlist NAME` | Play each piece whole (its song form once), in order, and around again; `next` moves to its next piece, and a mood, a prompt or another piece leaves it | snapshot |
+| `ctl rename ID NAME` | Rename a saved piece | the library |
+| `ctl delete ID` | Delete a saved piece, also from every playlist | the library |
+| `ctl playlist-add ID NAME` | Add a piece at the end of a playlist, creating it; a piece already there stays where it is | the library |
+| `ctl playlist-remove ID NAME` | Take a piece out of a playlist; it stays saved | the library |
+| `ctl playlist-delete NAME` | Delete a playlist; its pieces stay saved | the library |
+| `ctl export [ID] [-o FILE] [--force]` | Write a saved piece, or the audible one, to a 16-bit stereo WAV (default `<name>-<seed>.wav` here) | `file`, `name`, `seconds` |
+
+The snapshot is the one of [`ctl status --json`](#machine-interface---json). The library is the result after the change:
+
+```json
+{"ok": true, "pieces": [{"id": "1f6c1ca5313a", "name": "Late café", "mood": "rainy night", "style": {"name": "Late café", "genre": "lofi", "…": "…"}, "seed": 484419259, "engine": "0.2.0", "saved_at": "2026-12-29T18:28:30+00:00"}], "playlists": [{"name": "Night work", "pieces": ["1f6c1ca5313a"]}]}
+```
+
+- **Player:** only `save`, `play-piece`, `play-playlist` and an export without an id need the music on (`nothing_playing` otherwise), and none of them starts it. A playlist that is playing keeps the pieces it had when it started.
+- **Export:** renders offline from the style and the seed, without the audio device or the player: the song form once and its tail. The file appears whole or not at all, and an existing one is refused (`exists`) unless you add `--force`.
+- **Same notes:** the notes of a style and a seed belong to one version of gentle-stream, so each piece records its `engine`. A piece may sound different after installing or removing the sampled instruments.
+- **File:** `~/.config/gentle-stream/library.json` (or `$XDG_CONFIG_HOME/gentle-stream/library.json`), mode `0600`, rewritten atomically under a lock, so several processes never lose each other's changes. A damaged file is reported and never overwritten, and unknown fields are kept. `presets.json` is a separate file and is not touched.
+
+Over the player's socket, the `state` answers the same about the audible piece in `now`: `style`, `seed`, `engine` and `playlist` (the playlist's name, or `null`).
 
 <div align="right"><a href="#top">Back to top</a></div>
 
@@ -436,6 +485,8 @@ All music is generated: the composer builds every melody, counter-melody, bass l
 | [`src/gentle_stream/samples.py`](src/gentle_stream/samples.py) | Soundfont download and verification, FluidSynth rendering |
 | [`src/gentle_stream/synth.py`](src/gentle_stream/synth.py) | Shared oscillators, envelopes, filters, waveshaper |
 | [`src/gentle_stream/presets.py`](src/gentle_stream/presets.py) | Saved prompts storage |
+| [`src/gentle_stream/library.py`](src/gentle_stream/library.py) | Saved pieces and playlists storage |
+| [`src/gentle_stream/export.py`](src/gentle_stream/export.py) | Offline rendering of a whole piece to WAV |
 | [`src/gentle_stream/audio_devices.py`](src/gentle_stream/audio_devices.py) | Output device listing, `--device` matching and the remembered choice |
 | [`src/gentle_stream/genres/`](src/gentle_stream/genres/) | One module per genre plus the registry |
 | [`tests/`](tests/) | pytest suite, including TUI tests driven through Textual's test pilot with a fake audio stream |

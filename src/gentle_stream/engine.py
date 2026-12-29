@@ -153,6 +153,13 @@ class Engine:
         elif nxt:
             self._start_piece(self.style.variation(self._root_rng))
         self._schedule_bar()
+        return self._output_bar()
+
+    def render_tail(self) -> np.ndarray:
+        """Render one more bar with nothing new in it: what is still sounding rings out."""
+        return self._output_bar()
+
+    def _output_bar(self) -> np.ndarray:
         n = int(round(self.bar_seconds * self.sr))
         out = self._acc[:n].copy()
         self._acc[:-n] = self._acc[n:]
