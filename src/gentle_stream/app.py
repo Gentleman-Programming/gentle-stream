@@ -501,7 +501,7 @@ class StreamApp(App):
     def _interpret(self, mood: str) -> None:
         worker = get_current_worker()
         try:
-            style, usage = self.shell.interpret_with_usage(mood, self.player.style)
+            style, usage = self.shell.compose(mood, self.player.style, self.player.recent)
         except InterpretError as e:
             if not worker.is_cancelled:
                 self.call_from_thread(self._status, f"[$error]Could not interpret the mood:[/] {escape(str(e))}")

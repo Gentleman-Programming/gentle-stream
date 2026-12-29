@@ -7,7 +7,7 @@ import sys
 
 CONTROLS = """controls:
   space    play / pause
-  n        next piece with the same mood
+  n        next piece with the same mood (another song: key, form, chords, melody and rhythm)
   /        describe a mood (feeling, concept, place...), Enter to send, Esc to leave
   m        choose the model Gentle Shell uses
   o        choose the audio output device (the music moves to it without restarting)
@@ -22,8 +22,9 @@ background playback:
   the music plays in a background player; gentle-stream attaches to it when it is already playing.
   gentle-stream ctl play|pause|toggle|next|stop|status|start|volume|mood controls it from any terminal
   (status prints one JSON line; start starts or attaches to the music; volume takes a whole percent 0-100,
-  mood takes text; the others exit 1 when nothing is playing; add --json to any ctl command for one machine
-  envelope).
+  mood takes text: a new song is written for it, or the one playing changes when it only asks for that
+  ("slower", "no drums"); the others exit 1 when nothing is playing; add --json to any ctl command for one
+  machine envelope).
 
 rhythm:
   gentle-stream ctl grooves        list the grooves (rhythmic bases) of the current genre; > marks the one playing
@@ -363,7 +364,7 @@ def ctl(action: str, as_json: bool = False, value: list[str] | None = None,
         if action == "mood":
             from .bridge import GentleShell, InterpretError
             try:
-                style = GentleShell(binary=gentle_shell, model=model).interpret(mood, player.style)
+                style, _ = GentleShell(binary=gentle_shell, model=model).compose(mood, player.style, player.recent)
             except InterpretError as e:
                 player.detach()
                 return fail("unavailable", "mood interpretation is unavailable", str(e))

@@ -493,9 +493,9 @@ def test_ctl_json_mood_queues_the_style(runtime, capsys, monkeypatch):
         def __init__(self, binary=None, model=None):
             self.calls = []
 
-        def interpret(self, mood, current):
-            self.calls.append((mood, current))
-            return Style.from_dict({"name": "Summer Storm", "genre": "jazz", "mood": mood}, current)
+        def compose(self, mood, current, recent=()):
+            self.calls.append((mood, current, recent))
+            return Style.from_dict({"name": "Summer Storm", "genre": "jazz", "mood": mood}, current), None
 
     shell = FakeShell()
     monkeypatch.setattr("gentle_stream.bridge.GentleShell", lambda binary=None, model=None: shell)
@@ -507,6 +507,7 @@ def test_ctl_json_mood_queues_the_style(runtime, capsys, monkeypatch):
     assert data["ok"] is True and data["mood"] == "storm"
     assert data["name"] == "Summer Storm" and data["genre"] == "jazz"
     assert shell.calls[0][0] == "storm"
+    assert shell.calls[0][2] == (Style().brief(),)             # what the player played, to write something else
 
     watcher = client.connect()
     wait_for(lambda: watcher.spectrum(8) is not None and watcher.style.name == "Summer Storm", timeout=20)
@@ -602,3 +603,24 @@ def test_the_state_answers_the_groove_and_the_choices_and_sets_one(runtime, caps
     wait_for(lambda: player.request("state")["now"]["style"]["genre"] == "jazz")
     now = player.request("state")["now"]
     assert (now["groove"], now["grooves"]) == (None, [])
+
+
+# ------------------------------------------------------------ written songs over the socket
+def test_a_song_is_adjusted_where_it_is_and_the_state_answers_the_last_pieces(runtime):
+    from dataclasses import replace
+
+    from gentle_stream import client
+    from tests.test_song import SCORE, SONG
+
+    player = client.ensure()
+    style = Style.from_dict({"name": "Mine", "bpm": 140, "song": SCORE})
+    player.set_style(style)
+    wait_for(lambda: player.request("state")["now"]["style"]["name"] == "Mine")
+    before = player.request("state")
+    assert before["now"]["style"]["song"] == SONG.to_dict()
+    assert before["recent"][-1] == style.brief()
+    player.set_style(replace(style, drums="none"))
+    wait_for(lambda: player.request("state")["now"]["style"]["drums"] == "none")
+    now = player.request("state")["now"]
+    assert (now["seed"], now["piece"], now["style"]["song"]) == (before["now"]["seed"], before["now"]["piece"], SONG.to_dict())
+    assert now["bar"] >= before["now"]["bar"]

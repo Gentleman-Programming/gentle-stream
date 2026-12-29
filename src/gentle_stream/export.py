@@ -1,6 +1,6 @@
 """Export a piece to a WAV file: rendered offline from its style and seed, never recorded from the device.
 
-A piece is endless while it streams; the file holds its song form once (`PIECE_BARS`), exactly the notes the stream
+A piece is endless while it streams; the file holds its song form once (`piece_bars`), exactly the notes the stream
 plays, and then its tail: the last notes and the reverb ring out and fade to silence.
 """
 from __future__ import annotations
@@ -11,8 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .composer import PIECE_BARS
-from .engine import Engine
+from .engine import Engine, piece_bars
 from .library import LibraryError
 from .moments import write_wav
 from .style import Style
@@ -30,7 +29,7 @@ class Rendered:
 def render(style: Style, seed: int) -> Rendered:
     engine = Engine(style)
     engine.queue_style(style, seed)
-    chunks = [engine.render_bar() for _ in range(PIECE_BARS)]
+    chunks = [engine.render_bar() for _ in range(piece_bars(style))]
     n, sr = sum(map(len, chunks)) + int(TAIL_SECONDS * engine.sr), engine.sr
     while sum(map(len, chunks)) < n:
         chunks.append(engine.render_tail())

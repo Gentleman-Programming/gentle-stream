@@ -16,6 +16,7 @@ randomness only from `piece.rng` (the audio generator, also used by the master c
 """
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -24,6 +25,7 @@ import numpy as np
 from ..synth import bp, hp, lp
 
 if TYPE_CHECKING:
+    from ..arranger import Hit
     from ..composer import BarPlan, Chord
     from ..samples import SampleInstruments
     from ..style import Style
@@ -136,6 +138,31 @@ class Piece:
         return sorted(set(out))
 
 
+SONG_CENTER = 61   # where the chords of a written song sit: over the bass, under the melody
+
+
+def song_voicing(piece: Piece, chord: Chord) -> list[int]:
+    """`chord` voice-led around SONG_CENTER, which it never drifts far from."""
+    vc = piece.voice(list(chord.tones))
+    piece.center = 0.5 * float(np.mean(vc)) + 0.5 * SONG_CENTER
+    return vc
+
+
+def song_chords(plan: BarPlan, voicing: Callable[[Chord], list[int]]) -> Iterator[tuple[Hit, list[int]]]:
+    """Every time a written song plays the chords of this bar, and the notes: the voicing without what clashes with the
+    melody, or one of its voices in an arpeggio."""
+    chord, vc = None, []
+    for hit in plan.song.comp:
+        wanted = plan.passing if plan.passing is not None and hit.beat >= 2 else plan.chord
+        if wanted is not chord:
+            chord, vc = wanted, plan.song.clear(voicing(wanted), hit.beat)
+        if hit.voice is None:
+            yield hit, vc
+        else:
+            octave, i = divmod(hit.voice, len(vc))
+            yield hit, [vc[i] + 12 * octave]
+
+
 class Genre:
     """Base class for genres. Subclasses set the class attributes and implement `instruments`, `schedule` and
     `master`; `start` and `chord` are optional hooks."""
@@ -147,6 +174,8 @@ class Genre:
     voices: dict[str, str] = {}                 # Style.chords/lead name -> what it sounds like in this genre
     grooves: dict[str, Groove] = {}             # Style.groove name -> rhythmic base; a style without one keeps the
                                                 # genre's own patterns, so a genre can add grooves at any time
+    lead_rate: int = 8                          # the most melody notes per bar a written song gets (`arranger`)
+    plays_song: str = "melody, harmony and form"   # what the genre plays of one, for the language model
 
     def instruments(self, rng: np.random.Generator, sr: int, sampled: SampleInstruments | None) -> Any:
         """The voices for a new piece: any object `schedule` knows how to play. `sampled` is the engine's shared
@@ -163,7 +192,8 @@ class Genre:
         return chord
 
     def schedule(self, piece: Piece, plan: BarPlan) -> None:
-        """Schedule one bar with `piece.add`: chords, bass, drums (when "drums" in plan.layers), lead (when
+        """Schedule one bar with `piece.add` (a written song leaves its own rhythm in `plan.song`, for the genres that
+        play it, and its section's length in `plan.bars`): chords, bass, drums (when "drums" in plan.layers), lead (when
         "lead" in plan.layers) and counter (when "counter" in plan.layers). Times are seconds from the bar start;
         a beat is 60 / piece.style.bpm seconds. Melody, counter and bass notes are MIDI numbers that already
         include plan.key_offset; chord tones are semitones above `piece.ton` and do not (add it, then `voice`)."""

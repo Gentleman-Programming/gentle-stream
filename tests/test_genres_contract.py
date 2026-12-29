@@ -188,3 +188,86 @@ def test_distortion_is_bounded_and_monotonic():
         y = synth.distort(x, drive)
         assert np.max(np.abs(y)) <= 1.0 and np.all(np.diff(y) >= 0)
     assert np.max(np.abs(synth.distort(0.1 * np.sin(np.linspace(0, 6, 100)), 20))) > 0.5   # drive adds gain
+
+
+# ---------------------------------------------------------------- written songs
+class _Log:
+    """The voices of a piece, writing down what they play."""
+
+    def __init__(self, inst):
+        self._inst, self.played = inst, []
+
+    def __getattr__(self, name):
+        voice = getattr(self._inst, name)
+        if not callable(voice):
+            return voice
+
+        def play(*args, **kw):
+            self.played.append((name, args))
+            return voice(*args, **kw)
+        return play
+
+
+def _song_style(genre, **fields):
+    from tests.test_song import SCORE
+
+    return Style.from_dict({"genre": genre, "bpm": 120, "energy": 0.7, "song": SCORE, **fields})
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("name", genres.NAMES)
+def test_every_genre_plays_a_song(name, backend):
+    """All of the form, cleanly and the same per seed; its melody is what the voices are asked for."""
+    style = _song_style(name)
+    e = Engine(style, seed=35, samples=REAL if backend == "samples" else False)
+    log = e._piece.inst = _Log(e._piece.inst)
+    bars, notes = [], []
+    for bar in range(style.song.bars + 1):
+        before = len(log.played)
+        bars.append(e.render_bar())
+        plan = e.composer.plan(bar)
+        pitches = {a for _, args in log.played[before:] for a in args if isinstance(a, (int, np.integer))}
+        if "lead" in plan.layers:
+            notes += [any(n.midi + shift in pitches for shift in (0, 12, -12, 24)) for n in plan.melody]
+    x = np.concatenate(bars)
+    assert np.all(np.isfinite(x)) and 0.01 < np.max(np.abs(x)) < 1.0
+    _seamless(bars)
+    assert np.mean(notes) > 0.7                      # the busiest genres leave some passing notes out
+    again = Engine(style, seed=35, samples=REAL if backend == "samples" else False)
+    assert np.array_equal(np.concatenate(bars[:3]), np.concatenate([again.render_bar() for _ in range(3)]))
+
+
+@pytest.mark.parametrize("name, kick, snare, bass", [("lofi", "kick", "brush", "sub"), ("jazz", "kick", "tap", "bass"),
+                                                     ("bossanova", "kick", "rim", "bass"), ("ambient", None, None, "sub")])
+def test_the_genres_that_play_a_songs_rhythm_play_it(name, kick, snare, bass):
+    style = _song_style(name)
+    e = Engine(style, seed=36, samples=False)
+    log = e._piece.inst = _Log(e._piece.inst)
+    bars = []
+    for _ in range(style.song.bars):
+        log.played.clear()
+        e.render_bar()
+        bars.append([(n, a) for n, a in log.played])
+    count = lambda bar, voice: sum(n == voice for n, _ in bars[bar])
+    assert count(0, bass) == 0 and count(18, bass) == 0         # a section without the bass has none
+    assert count(2, bass) > 0
+    if kick is None:
+        return
+    plan = e.composer.plan(2)
+    assert count(0, kick) == count(0, snare) == 0
+    assert (count(2, kick), count(2, snare)) == (3, 3)           # the pattern of the score
+    assert [a[0] for n, a in bars[2] if n == bass] == [n.midi for n, _ in plan.song.bass]
+
+
+def test_a_groove_chosen_by_hand_replaces_the_rhythm_of_a_song():
+    def kicks(groove):
+        e = Engine(_song_style("lofi"), seed=37, samples=False)
+        e.render_bar(); e.render_bar()
+        if groove:
+            e.queue_groove(groove)
+        log = e._piece.inst = _Log(e._piece.inst)
+        e.render_bar()
+        return sum(n == "kick" for n, _ in log.played), e.composer.plan(2).melody
+
+    own, four = kicks(""), kicks("four-floor")
+    assert (own[0], four[0]) == (3, 4) and own[1] == four[1]

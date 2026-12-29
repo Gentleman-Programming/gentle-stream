@@ -306,7 +306,7 @@ class OrchestralGenre(Genre):
             if s.drums == "busy" and big and p.bar % 2:
                 for i, b in enumerate((3, 3.25, 3.5, 3.75)):
                     add(ins.hit("snare", 0.5 + 0.15 * i), b * B, 0.2, g)
-        if p.section_bar == SECTION_BARS.get(p.section, 4) - 1:   # into the next section
+        if p.section_bar == (p.bars or SECTION_BARS.get(p.section, 4)) - 1:   # into the next section
             for i in range(8):
                 add(ins.note("timpani", tr, B / 4, 0.45 + 0.55 * i / 7), (2 + i / 4) * B, 0.15, g)
             add(ins.swell(2 * B), 2 * B, -0.25, g)

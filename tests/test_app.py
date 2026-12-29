@@ -28,7 +28,7 @@ class FakeShell:
             raise InterpretError(self.error)
         return Style.from_dict({**self.answer, "mood": mood}, current)
 
-    def interpret_with_usage(self, mood, current):
+    def compose(self, mood, current, recent=()):
         return self.interpret(mood, current), self.usage
 
     def list_models(self):

@@ -41,7 +41,7 @@ def audible(lib, monkeypatch):
 @pytest.fixture
 def short(monkeypatch):
     """Two-bar pieces, so an export renders quickly."""
-    monkeypatch.setattr(export, "PIECE_BARS", 2)
+    monkeypatch.setattr("gentle_stream.engine.PIECE_BARS", 2)
 
 
 def ctl(capsys, *argv):

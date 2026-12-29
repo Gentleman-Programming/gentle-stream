@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..arranger import swung
 from ..synth import SR, bp, hp, lp, mtof
-from .base import Genre, Groove, Master
+from .base import SONG_CENTER, Genre, Groove, Master, song_chords, song_voicing
 
 KICK_PATTERNS = ((0, 2), (0, 1.5), (0, 2.5), (0, 1.5, 2))  # quarter-note beats, 0-based
 MASTER_GAIN = 1.6
 # grooves: gain at velocity 1 and pan of each drum voice
 DRUM_MIX = {"kick": (0.42, 0.0), "brush": (0.20, 0.08), "rim": (0.12, -0.1), "hat": (0.05, -0.3),
             "maraca": (0.07, 0.3), "conga": (0.13, -0.2)}
+SONG_DRUMS = {"snare": "brush", "shaker": "maraca"}   # a written song's voices under another name here
 GHOST_GAIN = {"soft": 0.0, "lofi": 1.0, "busy": 1.4}   # Style.drums: how much of a groove's ghost notes is heard
 ANTICIPATION = 1.75   # from this beat on a groove plays the chord of beats 3-4 (a push of one 16th)
 HUMAN = 0.004         # seconds of random timing spread
@@ -204,6 +206,8 @@ class LofiGenre(Genre):
     voices = {"piano": "felt piano", "rhodes": "rhodes electric piano", "nylon": "nylon guitar",
               "pad": "warm pad"}
     grooves = GROOVES
+    lead_rate = 6
+    plays_song = "everything: melody, harmony, form, comp, bass and drums"
 
     def instruments(self, rng, sr, sampled):
         return sampled or Instruments(rng, sr)
@@ -218,13 +222,21 @@ class LofiGenre(Genre):
         s, ins = piece.style, piece.inst
         B, add, chord_fn = 60 / s.bpm, piece.add, getattr(ins, s.chords)
         groove = self.grooves.get(s.groove) if p.cue != "stinger" else None
-        if groove is None:
-            self._own_patterns(piece, p)
+        if p.song is not None and groove is None:
+            groove = self._play_song(piece, p)
         else:
-            self._play_groove(piece, p, groove)
+            chords, bass, drums = self._own_patterns() if groove is None else self._groove_patterns(groove)
+            if "chords" in p.layers:
+                chords(piece, p)
+            if "bass" in p.layers:
+                bass(piece, p)
+            if "drums" in p.layers:
+                drums(piece, p)
 
         def at(beat):   # the melody sits in the groove's swing too
-            return beat if groove is None else groove.at(beat, s.swing)
+            if groove is None:
+                return beat if p.song is None else swung(beat, s.swing)
+            return groove.at(beat, s.swing)
 
         # lead and counter-melody (the counter on the chord instrument, quieter and slower)
         if "lead" in p.layers:
@@ -236,14 +248,54 @@ class LofiGenre(Genre):
             for n in p.counter:
                 add(chord_fn(n.midi, n.length * B * 0.95, 0.6), at(n.beat) * B + 0.03, -0.25, 0.08)
 
-    def _own_patterns(self, piece, p):
+    def _own_patterns(self):
         """The rhythm of a style without a groove, and of a final chord."""
-        s, ins, bar = piece.style, piece.inst, p.bar
+        return self._own_chords, self._own_bass, self._own_drums
+
+    def _groove_patterns(self, groove):
+        return (lambda piece, p: self._groove_chords(piece, p, groove), lambda piece, p: self._groove_bass(piece, p, groove),
+                lambda piece, p: self._groove_drums(piece, p, groove))
+
+    def _play_song(self, piece, p):
+        """The rhythm a written song asks for; what it leaves out comes from the groove it names, or from the genre.
+        Returns that groove, if any: the melody shares its swing."""
+        s, ins, add, rng, song = piece.style, piece.inst, piece.add, piece.rng, p.song
+        B, groove = 60 / s.bpm, self.grooves.get(song.groove)
+        chords, bass, drums = self._own_patterns() if groove is None else self._groove_patterns(groove)
+
+        def onset(beat):
+            at = swung(beat, s.swing) if groove is None else groove.at(beat, s.swing)
+            return max(0.0, at * B + rng.normal(0, HUMAN))
+
+        if "chords" in p.layers:
+            if song.comp:
+                chord_fn, spread = getattr(ins, s.chords), 0.02 if song.strummed else 0.008
+                for hit, notes in song_chords(p, lambda c: song_voicing(piece, c)):
+                    t, g = onset(hit.beat), (0.12 if hit.voice is None else 0.17) * hit.velocity
+                    for i, m in enumerate(notes):
+                        pan = (i - 1.5) * 0.18 if hit.voice is None else (hit.voice - 1.5) * 0.16
+                        add(chord_fn(m, hit.length * B * 0.98, 0.45 + 0.4 * hit.velocity), t + i * spread, pan, g)
+            else:
+                piece.center = 0.5 * piece.center + 0.5 * SONG_CENTER
+                chords(piece, p)
+        if "bass" in p.layers:
+            if song.bass:
+                for n, v in song.bass:
+                    add(ins.sub(n.midi, n.length * B * 0.95), onset(n.beat) if n.beat else 0.0, 0, 0.30 * v)
+            else:
+                bass(piece, p)
+        if "drums" in p.layers:
+            if song.drums and groove is None:
+                self._hit_drums(piece, p, ((SONG_DRUMS.get(v, v), b, x) for v, b, x in song.drums), lambda b, _: onset(b))
+            else:
+                drums(piece, p)
+        return groove
+
+    def _own_chords(self, piece, p):
+        """Soft strum; a passing chord takes beats 3-4, otherwise a quieter re-hit there every other bar."""
+        s, ins, add, e, k = piece.style, piece.inst, piece.add, p.energy, p.key_offset
         B = 60 / s.bpm; BAR = 4 * B
-        e, k = p.energy, p.key_offset
-        add = piece.add
         chord_fn = getattr(ins, s.chords)
-        # chords: soft strum; a passing chord takes beats 3-4, otherwise a quieter re-hit there every other bar
         vc = piece.voice([x + k for x in p.chord.tones]); piece.center = float(np.mean(vc))
         for i, m in enumerate(vc):
             add(chord_fn(m, (BAR * 0.98 if p.passing is None else 2 * B), 0.8), i * 0.022, (i - 1.5) * 0.18, 0.11)
@@ -251,46 +303,54 @@ class LofiGenre(Genre):
             vp = piece.voice([x + k for x in p.passing.tones]); piece.center = float(np.mean(vp))
             for i, m in enumerate(vp):
                 add(chord_fn(m, 2 * B * 0.98, 0.7), 2 * B + i * 0.02, (i - 1.5) * 0.18, 0.09)
-        elif bar % 2 == 1 and e > 0.3 and p.section != "breakdown":
+        elif p.bar % 2 == 1 and e > 0.3 and p.section != "breakdown":
             for i, m in enumerate(vc[1:]):
                 add(chord_fn(m, BAR * 0.45, 0.5), 2 * B + i * 0.02, (i - 1) * 0.2, 0.04 + 0.04 * e)
-        # bass: root, back-half note, approach into the next root
+
+    def _own_bass(self, piece, p):
+        """Root, back-half note, approach into the next root."""
+        B = 60 / piece.style.bpm
         for i, n in enumerate(p.bass):
-            add(ins.sub(n.midi, n.length * B * (0.95 if i else 1.0)), n.beat * B, 0, 0.30 if i == 0 else 0.20)
-        # drums: sparse at low energy, the style's full pattern from the middle up
-        if "drums" in p.layers:
-            dg = 0.7 + 0.6 * e
-            full = e >= 0.45
-            for kb in (piece.state["kick_beats"] if full else (0,)):
-                add(ins.kick(), kb * B, 0, (0.42 if kb == int(kb) else 0.30) * dg)
-            if s.drums == "busy" and e >= 0.6:
-                add(ins.kick(), 3.75 * B, 0, 0.16 * dg)
-            for b in ((1, 3) if full else (3,)):
-                add(ins.brush(), b * B + 0.01, 0.08, 0.20 * dg)
-            if full and s.drums != "soft" and bar % 2:
-                add(ins.rim(), 3 * B + 0.01, -0.1, 0.10 * dg)
-            steps = 4 if s.drums == "busy" and e >= 0.6 else 2
-            hat_g = {"soft": 0.03, "lofi": 0.05, "busy": 0.045}[s.drums] * (1.0 if full else 0.6)
-            for b in range(4):
-                for h in range(steps):
-                    off = h * B / steps + (B * s.swing * 2 / steps if h % 2 else 0)
-                    add(ins.hat(0.6 if h % 2 else 1.0), b * B + off, -0.3,
-                        hat_g * dg * (0.8 + 0.4 * piece.rng.random()))
+            piece.add(piece.inst.sub(n.midi, n.length * B * (0.95 if i else 1.0)), n.beat * B, 0,
+                      0.30 if i == 0 else 0.20)
 
-    def _play_groove(self, piece, p, groove):
-        s, ins, add, rng = piece.style, piece.inst, piece.add, piece.rng
-        B, bar, full = 60 / s.bpm, p.section_bar, p.energy >= 0.45
-        dg = 0.7 + 0.6 * p.energy
+    def _own_drums(self, piece, p):
+        """Sparse at low energy, the style's full pattern from the middle up."""
+        s, ins, add, e, bar = piece.style, piece.inst, piece.add, p.energy, p.bar
+        B = 60 / s.bpm
+        dg = 0.7 + 0.6 * e
+        full = e >= 0.45
+        for kb in (piece.state["kick_beats"] if full else (0,)):
+            add(ins.kick(), kb * B, 0, (0.42 if kb == int(kb) else 0.30) * dg)
+        if s.drums == "busy" and e >= 0.6:
+            add(ins.kick(), 3.75 * B, 0, 0.16 * dg)
+        for b in ((1, 3) if full else (3,)):
+            add(ins.brush(), b * B + 0.01, 0.08, 0.20 * dg)
+        if full and s.drums != "soft" and bar % 2:
+            add(ins.rim(), 3 * B + 0.01, -0.1, 0.10 * dg)
+        steps = 4 if s.drums == "busy" and e >= 0.6 else 2
+        hat_g = {"soft": 0.03, "lofi": 0.05, "busy": 0.045}[s.drums] * (1.0 if full else 0.6)
+        for b in range(4):
+            for h in range(steps):
+                off = h * B / steps + (B * s.swing * 2 / steps if h % 2 else 0)
+                add(ins.hat(0.6 if h % 2 else 1.0), b * B + off, -0.3,
+                    hat_g * dg * (0.8 + 0.4 * piece.rng.random()))
 
-        def onset(beat, voice):
-            return max(0.0, groove.at(beat, s.swing, voice) * B + rng.normal(0, HUMAN))
+    @staticmethod
+    def _onset(piece, groove, beat, voice):
+        s = piece.style
+        return max(0.0, groove.at(beat, s.swing, voice) * 60 / s.bpm + piece.rng.normal(0, HUMAN))
 
-        def played(hits):   # ghost notes and ornaments only in the full sections
-            return [h for h in hits if full or h[-1] >= groove.GHOST]
+    @staticmethod
+    def _played(p, groove, hits):
+        """Ghost notes and ornaments only in the full sections."""
+        return [h for h in hits if p.energy >= 0.45 or h[-1] >= groove.GHOST]
 
-        # chords: the passing chord takes over at beat 3, and what rang before it stops there
+    def _groove_chords(self, piece, p, groove):
+        """The passing chord takes over at beat 3, and what rang before it stops there."""
+        s, ins, B = piece.style, piece.inst, 60 / piece.style.bpm
         chord_fn = getattr(ins, s.chords)
-        comp = played(groove.chords[bar % len(groove.chords)])
+        comp = self._played(p, groove, groove.chords[p.section_bar % len(groove.chords)])
         if s.chords == "pad":   # too slow to comp: it holds each chord
             comp = [(0, 3.95, 0.85)]
         if p.passing is not None and all(beat < ANTICIPATION for beat, _, _ in comp):
@@ -302,33 +362,43 @@ class LofiGenre(Genre):
                 chord = wanted
                 vc = piece.voice([x + p.key_offset for x in chord.tones]); piece.center = float(np.mean(vc))
             length = min(length, 4 - beat if passing or p.passing is None else 2 - beat)
-            t = onset(beat, "chords")
+            t = self._onset(piece, groove, beat, "chords")
             for i, m in enumerate(vc):
-                add(chord_fn(m, length * B * 0.98, 0.45 + 0.4 * v), t + i * 0.018, (i - 1.5) * 0.18, 0.12 * v)
-        # bass: the groove's rhythm on the composer's notes; a held bass (a moment's pedal) stays held
+                piece.add(chord_fn(m, length * B * 0.98, 0.45 + 0.4 * v), t + i * 0.018, (i - 1.5) * 0.18, 0.12 * v)
+
+    def _groove_bass(self, piece, p, groove):
+        """The groove's rhythm on the composer's notes; a held bass (a moment's pedal) stays held."""
+        ins, add, B = piece.inst, piece.add, 60 / piece.style.bpm
         if p.bass[0].length >= 4:
             add(ins.sub(p.bass[0].midi, 4 * B), 0, 0, 0.30)
-        else:
-            for beat, length, degree, v in played(groove.bass[bar % len(groove.bass)]):
-                passing = p.passing is not None and beat >= ANTICIPATION
-                chord, root = (p.passing, p.bass[1].midi) if passing else (p.chord, p.bass[0].midi)
-                m = root
-                if degree == "fifth":
-                    m = root + chord.tones[2] - chord.tones[0]
-                elif degree == "approach" and p.bass[-1].beat == 3.5:   # none when the next bar keeps the root
-                    m = p.bass[-1].midi
-                if p.passing is not None and not passing:
-                    length = min(length, 2 - beat)
-                add(ins.sub(m, length * B * 0.95), onset(beat, "bass") if beat else 0.0, 0, 0.30 * v)
-        if "drums" in p.layers:
-            for voice, hits in groove.drums[bar % len(groove.drums)].items():
+            return
+        for beat, length, degree, v in self._played(p, groove, groove.bass[p.section_bar % len(groove.bass)]):
+            passing = p.passing is not None and beat >= ANTICIPATION
+            chord, root = (p.passing, p.bass[1].midi) if passing else (p.chord, p.bass[0].midi)
+            m = root
+            if degree == "fifth":
+                m = root + chord.tones[2] - chord.tones[0]
+            elif degree == "approach" and p.bass[-1].beat == 3.5:   # none when the next bar keeps the root
+                m = p.bass[-1].midi
+            if p.passing is not None and not passing:
+                length = min(length, 2 - beat)
+            add(ins.sub(m, length * B * 0.95), self._onset(piece, groove, beat, "bass") if beat else 0.0, 0, 0.30 * v)
+
+    def _groove_drums(self, piece, p, groove):
+        hits = ((voice, beat, v) for voice, bar in groove.drums[p.section_bar % len(groove.drums)].items()
+                for beat, v in self._played(p, groove, bar))
+        self._hit_drums(piece, p, hits, lambda beat, voice: self._onset(piece, groove, beat, voice))
+
+    @staticmethod
+    def _hit_drums(piece, p, hits, onset):
+        ins, dg = piece.inst, 0.7 + 0.6 * p.energy
+        for voice, beat, v in hits:
+            if v < Groove.GHOST:
+                v *= GHOST_GAIN[piece.style.drums]
+            if v:
                 gain, pan = DRUM_MIX[voice]
-                for beat, v in played(hits):
-                    if v < groove.GHOST:
-                        v *= GHOST_GAIN[s.drums]
-                    if v:
-                        sound = ins.hat(1.0 if v >= 0.7 else 0.6) if voice == "hat" else getattr(ins, voice)()
-                        add(sound, onset(beat, voice), pan, gain * dg * v * rng.uniform(0.9, 1.1))
+                sound = ins.hat(1.0 if v >= 0.7 else 0.6) if voice == "hat" else getattr(ins, voice)()
+                piece.add(sound, onset(beat, voice), pan, gain * dg * v * piece.rng.uniform(0.9, 1.1))
 
     def master(self, s):
         return Master(space=s.space, reverb=0.08 + 0.22 * s.space, room=0.2 + 1.6 * s.space, vinyl=s.vinyl,

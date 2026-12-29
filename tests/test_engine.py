@@ -214,3 +214,75 @@ def test_a_groove_waits_for_a_queued_piece_and_a_later_style_replaces_it():
     e.queue_groove("bossa")                        # jazz has no grooves yet: it plays as always
     e.render_bar()
     assert (e.style.genre, e.style.groove) == ("jazz", "")
+
+
+# ------------------------------------------------------------ written songs
+def song_style(**fields):
+    from tests.test_song import SCORE
+
+    return Style.from_dict({"name": "Mine", "bpm": 140, "song": SCORE, **fields})
+
+
+def test_adjusting_a_song_goes_on_from_the_same_bar_with_the_same_notes():
+    from dataclasses import replace
+
+    e = Engine(song_style(), seed=30)
+    render(e, 5)
+    seed, notes = e.seed, [(p.melody, p.chord, p.song.bass) for p in plans(e, 60)]
+    for change in ({"bpm": 60}, {"drums": "none"}, {"genre": "jazz"}):
+        bar, style = e.bar, replace(e.style, **change)
+        e.queue_style(style)
+        out = e.render_bar()
+        assert (e.style, e.seed, e.piece, e.bar) == (style, seed, 1, bar + 1)
+        assert len(out) == int(round(240 / style.bpm * SR))
+        if "genre" not in change:
+            assert [(p.melody, p.chord, p.song.bass) for p in plans(e, 60)] == notes
+    e.queue_style(song_style(key="A", song={"A": {"chords": "1:4 5:4"}}))     # another song is another piece
+    e.render_bar()
+    assert (e.piece, e.bar) == (2, 1) and e.seed != seed
+
+
+def test_next_plays_another_song_and_a_saved_one_comes_back():
+    e = Engine(song_style(mood="rain"), seed=31)
+    first = (e.style, e.seed, plans(e, 26))
+    e.queue_next()
+    e.render_bar()
+    assert e.piece == 2 and e.style.mood == "rain" and e.style.song != first[0].song
+    e.queue_style(Style.from_dict(first[0].to_dict()), first[1])              # from its saved JSON
+    e.render_bar()
+    assert plans(e, 26) == first[2] and e.bar == 1
+
+
+def test_a_whole_song_is_its_own_form_once_in_a_playlist_and_in_an_export(monkeypatch):
+    from gentle_stream import export
+
+    short = song_style(song={"form": ["a A 4 .5 cl", "b A 4 .5 cbdl"], "A": {"chords": "1:4 5:4"}})
+    e = Engine(seed=32)
+    e.queue_playlist("Night", [(short, 1), (Style(name="Two", bpm=140), 2)])
+    names = []
+    for _ in range(10):
+        e.render_bar()
+        names.append(e.style.name)
+    assert names == ["Mine"] * 8 + ["Two"] * 2
+    bar = int(round(240 / 140 * SR))
+    assert len(export.render(short, 1).audio) == 8 * bar + int(export.TAIL_SECONDS * SR)
+
+
+def test_the_engine_remembers_the_last_pieces():
+    e = Engine(song_style(), seed=33)
+    for key in "ABCDE":
+        e.queue_style(Style(key=key))
+        e.render_bar()
+    assert e.recent == tuple(Style(key=key).brief() for key in "BCDE")
+    e.queue_style(song_style())
+    e.render_bar()
+    e.queue_style(song_style(bpm=60))                                          # an adjustment is not another piece
+    e.render_bar()
+    assert e.recent == (*(Style(key=key).brief() for key in "CDE"), song_style(bpm=60).brief())
+
+
+def test_a_moment_keeps_its_own_form_over_a_song():
+    from gentle_stream.composer import Section
+
+    e = Engine(song_style(), seed=34, form=(Section("A", 2, (0.5, 0.5)),))
+    assert [p.section for p in plans(e, 3)] == ["A", "A", "end"] and e.composer.plan(0).song is None

@@ -318,7 +318,7 @@ class BoomBapGenre(Genre):
                 continue
             vel = 1.0 if step % 4 == 0 else 0.8 if step % 2 == 0 else 0.55
             add(ins.hat(vel), at(step / 4), -0.3, 0.085 * dg * (0.85 + 0.3 * float(rng.random())))
-        if e >= 0.5 and p.section_bar == SECTION_BARS.get(p.section, 8) - 1:   # a fill into the next section
+        if e >= 0.5 and p.section_bar == (p.bars or SECTION_BARS.get(p.section, 8)) - 1:   # a fill into the next section
             for step in (13, 14, 15):
                 add(back(0.6 + 0.1 * (step - 13)), at(step / 4), 0.1, 0.16 * dg)
 

@@ -24,7 +24,9 @@ by a crashed player. Startup is reported to the spawner as one JSON line on `--r
 
 The state's `now` is the audible piece: its `style`, `seed` and `engine` version are what plays the same notes again,
 and `playlist` is the name of the one it belongs to, or null. `groove` is its rhythmic base, or null for the genre's
-own patterns, and `grooves` the ones its genre offers (`[{"name": "...", "description": "..."}]`).
+own patterns, and `grooves` the ones its genre offers (`[{"name": "...", "description": "..."}]`). A style's `song` is
+its written score (`song.Song`) or null; `set_style` with the song that is playing adjusts it from the same bar instead
+of starting a piece. `recent` describes the last pieces, one line each, for a model that must write another one.
 
 The state names the output `device` (None: the system default). The device chosen last is remembered
 (`audio_devices`) and used by the next player; when it is gone, that player plays on the system default and reports
@@ -147,6 +149,7 @@ def state(player, bands: int = 0, output: Output | None = None) -> dict:
                 "grooves": [{"name": name, "description": g.description}
                             for name, g in genres.get(now.style.genre).grooves.items()]},
         "style": player.style.to_dict(),
+        "recent": list(player.recent),
         "device": output.name,
         "device_missing": output.missing,
     }

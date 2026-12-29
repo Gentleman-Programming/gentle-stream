@@ -321,7 +321,7 @@ class FakeClient:
 
     def __init__(self, state, apply=True):
         self.state = dict(state)
-        self.style = Style.from_dict(state["style"])
+        self.style, self.recent = Style.from_dict(state["style"]), ()
         self.requests = []
         self.closed = self.detached = False
         self._apply = apply
@@ -358,13 +358,13 @@ class FakeShell:
         self.error = None
         self.answer = {"name": "Summer Storm", "genre": "jazz"}
 
-    def interpret(self, mood, current):
+    def compose(self, mood, current, recent=()):
         from gentle_stream.bridge import InterpretError
 
         self.calls.append((mood, current))
         if self.error:
             raise InterpretError(self.error)
-        return Style.from_dict({**self.answer, "mood": mood}, current)
+        return Style.from_dict({**self.answer, "mood": mood}, current), None
 
 
 def test_ctl_status_json_reports_the_snapshot_envelope(monkeypatch, capsys):

@@ -402,9 +402,9 @@ LENGTHS, NEXT = _section_lengths()
 
 def build_bar(p) -> int | None:
     """0 or 1 for the two bars that build into a drop, otherwise None."""
-    if NEXT.get(p.section) not in STRONG:
+    if (p.following or NEXT.get(p.section)) not in STRONG:
         return None
-    i = p.section_bar - (LENGTHS[p.section] - BUILD_BARS)
+    i = p.section_bar - ((p.bars or LENGTHS[p.section]) - BUILD_BARS)
     return i if 0 <= i < BUILD_BARS else None
 
 

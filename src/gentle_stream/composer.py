@@ -12,11 +12,14 @@ through `chord_hook` (see `genres.base.Genre.chord`); everything else is shared 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 
 from .style import MODES, PROGRESSIONS, Style
+
+if TYPE_CHECKING:
+    from .arranger import SongBar
 
 RHYTHMS = (((0, 1.5), (1.5, .5), (2, 2)), ((0.5, 1), (1.5, 1), (2.5, 1.5)), ((0, 1), (1, 1), (2, .5), (2.5, 1.5)),
            ((0, 3), (3, 1)), ((1, .5), (1.5, .5), (2, 2)), ((0, 2), (2.5, .5), (3, 1)))
@@ -63,6 +66,11 @@ class BarPlan:
     counter: tuple[Note, ...]
     bass: tuple[Note, ...]
     cue: str = ""   # finite forms only: "roll" into a hit, "hit", "gap" before a reveal, "stinger", "end" (past it)
+    # a written song only (`arranger`): its rhythm, the bars of this section and the section after it. The shared form
+    # leaves them empty: genres know its lengths and order
+    song: SongBar | None = None
+    bars: int = 0
+    following: str = ""
 
 
 @dataclass(frozen=True)

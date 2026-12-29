@@ -24,7 +24,7 @@ import numpy as np
 from ..samples import Hit, Program, reference_rms
 from ..synth import SR, adsr, bp, hp, lp, mtof
 from . import jazz
-from .base import Genre, Master
+from .base import Genre, Master, song_chords
 from .lofi import Instruments
 
 LOW_ENERGY = 0.35   # below it (or without drums) the guitar plays the chord in two, the bass has no pickups
@@ -36,6 +36,9 @@ CLAVE = ((0, 1.5, 3), (1, 2.5))   # cross-stick, two bars (3-2 bossa clave)
 SLIDE_CHANCE = 0.45               # how often the last pluck planes onto the bass's approach note
 LEADS = {"pad": "flute", "rhodes": "vibes", "piano": "sax", "nylon": "guitar"}
 LEAD_GAIN = {"flute": 0.24, "vibes": 0.26, "sax": 0.2, "guitar": 0.3}
+# a written song's drum voices on this kit: the voice that plays each, and its gain
+SONG_DRUMS = {"kick": ("kick", 0.14), "snare": ("rim", 0.12), "rim": ("rim", 0.12), "hat": ("shaker", 0.05),
+              "shaker": ("shaker", 0.05), "conga": ("rim", 0.07)}
 THUMB_RANGE, BASS_RANGE = (40, 52), (28, 52)
 
 
@@ -216,6 +219,9 @@ class BossaNovaGenre(Genre):
               "rhodes": "rhodes comping the batida (vibraphone when it plays the lead)",
               "nylon": "nylon guitar batida (the guitar melody when it plays the lead)",
               "pad": "nylon guitar over soft strings (flute when it plays the lead)"}
+    lead_rate = 6
+    plays_song = ("everything: melody, harmony, form, comp, bass and drums; leave \"comp\", \"bass\" and the drums out for "
+                  "the batida, the root-fifth bass and the clave, and still name them in the layers")
 
     def instruments(self, rng, sr, sampled):
         proc = Voices(rng, sr)
@@ -257,8 +263,10 @@ class BossaNovaGenre(Genre):
     def schedule(self, piece, p):
         B = 60 / piece.style.bpm
         quiet = "drums" not in p.layers or p.energy < LOW_ENERGY
-        self._batida(piece, p, B, quiet)
-        self._bass(piece, p, B, quiet)
+        if "chords" in p.layers:
+            self._batida(piece, p, B, quiet)
+        if "bass" in p.layers:
+            self._bass(piece, p, B, quiet)
         if "drums" in p.layers:
             self._drums(piece, p, B)
         self._melodies(piece, p, B)
@@ -291,6 +299,16 @@ class BossaNovaGenre(Genre):
         s, ins, rng, add = piece.style, piece.inst, piece.rng, piece.add
         k = p.key_offset
         colour = s.chords if s.chords in ("piano", "rhodes") else "nylon"
+        if p.song is not None and p.song.comp:                  # the song's own rhythm on the fingers
+            for hit, notes in song_chords(p, lambda c: self._voicing(piece, c, 0)):
+                g = (0.1 if hit.voice is None else 0.16) * (0.85 + 0.3 * p.energy)
+                for j, m in enumerate(notes):
+                    add(ins.keys(colour, m, hit.length * B * 0.9, 0.4 + 0.45 * hit.velocity),
+                        hit.beat * B + 0.004 * float(rng.random()) + j * 0.004, ((hit.voice or j) - 1) * 0.15, g)
+            if s.chords == "pad":
+                self._strings(piece, p, B, self._voicing(piece, p.chord, k),
+                              self._voicing(piece, p.passing, k) if p.passing is not None else None)
+            return
         first, second = self._roots(piece, p)
         t1 = _place(first, 45, *THUMB_RANGE)
         for beat, pc in ((0, first), (2, second)):              # the thumb, felt in two
@@ -321,13 +339,21 @@ class BossaNovaGenre(Genre):
             for j, m in enumerate(voicing):                    # p-i-m-a: nearly together, low to high
                 add(ins.keys(colour, m, ln, vel), t + j * 0.004, (j - 1) * 0.15, g)
         if s.chords == "pad":                                  # a soft string bed under the guitar
-            halves = [(0, vc, 2 if p.passing is not None else 4)] + ([(2, vp, 2)] if p.passing is not None else [])
-            for beat, voicing, ln in halves:
-                for j, m in enumerate(voicing):
-                    add(ins.pad(m, ln * B * 0.98, 0.6), beat * B, (j - 1) * 0.3, 0.045)
+            self._strings(piece, p, B, vc, vp if p.passing is not None else None)
+
+    @staticmethod
+    def _strings(piece, p, B, vc, vp):
+        halves = [(0, vc, 2 if vp is not None else 4)] + ([(2, vp, 2)] if vp is not None else [])
+        for beat, voicing, ln in halves:
+            for j, m in enumerate(voicing):
+                piece.add(piece.inst.pad(m, ln * B * 0.98, 0.6), beat * B, (j - 1) * 0.3, 0.045)
 
     def _bass(self, piece, p, B, quiet):
         ins, add = piece.inst, piece.add
+        if p.song is not None and p.song.bass:
+            for n, vel in p.song.bass:
+                add(ins.bass(n.midi, n.length * B * 0.92, 0.85 * vel), n.beat * B, 0, 0.42)
+            return
         first, second = self._roots(piece, p)
         root = _place(first, 38, *BASS_RANGE)
         fifth = _place(second, root + 5, *BASS_RANGE)
@@ -346,6 +372,11 @@ class BossaNovaGenre(Genre):
         s, ins, rng, add = piece.style, piece.inst, piece.rng, piece.add
         e = p.energy
         dg = 0.7 + 0.5 * e
+        if p.song is not None and p.song.drums:
+            for voice, beat, vel in p.song.drums:
+                name, gain = SONG_DRUMS[voice]
+                add(getattr(ins, name)(vel), beat * B, 0.2 if name == "rim" else -0.35 if name == "shaker" else 0, gain * dg)
+            return
         for beat in CLAVE[(p.bar + piece.state["clave"]) % 2]:
             add(ins.rim(0.85 + 0.15 * float(rng.random())), beat * B, 0.2, 0.12 * dg)
         steps = 4 if s.drums == "busy" and e >= 0.6 else 2

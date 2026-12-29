@@ -292,6 +292,11 @@ class Player:
         """The style being rendered, which may not be audible yet: the base for the next mood."""
         return self.engine.style
 
+    @property
+    def recent(self) -> tuple[str, ...]:
+        """The last pieces in a few words, oldest first: what a new song should not sound like."""
+        return self.engine.recent
+
     def detach(self) -> None:
         """Leave the music playing without this app; an in-process player cannot outlive it, so it closes."""
         self.close()

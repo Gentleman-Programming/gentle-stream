@@ -21,7 +21,7 @@ from ..composer import FIRST_FORM
 from ..samples import Hit, Program, reference_rms
 from ..style import MODES
 from ..synth import SR, adsr, bp, hp, lp, mtof, osc
-from .base import Genre, Master
+from .base import Genre, Master, song_chords
 from .lofi import Instruments
 
 SECTION_BARS = dict(FIRST_FORM)
@@ -37,6 +37,9 @@ BUSY = (((0, 1, 0.5), (1, 1, 0.5), (3, 0, 0.6)),
 COLOURS = {"dominant": (14, 13, 15, 21, 20, 7), "minor": (14, 17, 7), "half-diminished": (6, 17),
            "major": (14, 7, 21)}
 BASS_RANGE = (28, 55)
+# a written song's drum voices on the brushed kit: the voice that plays each, its gain and pan
+SONG_DRUMS = {"kick": ("kick", 0.16, 0.0), "snare": ("tap", 0.2, 0.1), "rim": ("tap", 0.14, 0.1), "hat": ("ride", 0.15, 0.35),
+              "shaker": ("pedal", 0.09, -0.35), "conga": ("tap", 0.1, -0.1)}
 
 
 def swing_position(bpm: float) -> float:
@@ -223,6 +226,9 @@ class JazzGenre(Genre):
     modes = ("dorian", "major", "mixolydian", "minor")
     voices = {"piano": "acoustic piano comping", "rhodes": "rhodes electric piano", "nylon": "warm jazz guitar",
               "pad": "vibraphone (tenor sax when it plays the lead)"}
+    plays_song = ("everything, swung: melody, harmony, form, comp, bass and drums; leave \"bass\" out for a walking bass, "
+                  "\"comp\" out for swing comping and the drums out for brushes and a ride, and still name them "
+                  "in the layers")
 
     def instruments(self, rng, sr, sampled):
         proc = Voices(rng, sr)
@@ -260,8 +266,10 @@ class JazzGenre(Genre):
     def schedule(self, piece, p):
         s = piece.style
         B, S = 60 / s.bpm, swing_position(s.bpm)
-        self._comp(piece, p, B, S)
-        self._bass(piece, p, B)
+        if "chords" in p.layers:
+            self._comp(piece, p, B, S)
+        if "bass" in p.layers:
+            self._bass(piece, p, B)
         if "drums" in p.layers:
             self._drums(piece, p, B, S)
         jitter = lambda: 0.004 * float(piece.rng.random())
@@ -297,6 +305,14 @@ class JazzGenre(Genre):
 
     def _comp(self, piece, p, B, S):
         s, rng = piece.style, piece.rng
+        if p.song is not None and p.song.comp:
+            for hit, notes in song_chords(p, lambda c: self._voicing(piece, c, 0)):
+                on, off = swing(hit.beat, S), swing(hit.beat + hit.length, S)
+                g = (0.12 if hit.voice is None else 0.17) * (0.8 + 0.4 * p.energy)
+                for i, m in enumerate(notes):
+                    piece.add(piece.inst.keys(s.chords, m, (off - on) * B * 0.95, 0.4 + 0.4 * hit.velocity),
+                              on * B + 0.005 * float(rng.random()), ((hit.voice or i) - 1.5) * 0.15, g)
+            return
         if "drums" not in p.layers or p.energy < 0.35:
             hits = [(0.0, 2.0 if p.passing is not None else 3.9, 0.55)]
             if p.passing is not None:
@@ -320,6 +336,13 @@ class JazzGenre(Genre):
 
     def _bass(self, piece, p, B):
         st, ins, ton, k = piece.state, piece.inst, piece.ton, p.key_offset
+        if p.song is not None and p.song.bass:
+            S = swing_position(piece.style.bpm)
+            for n, vel in p.song.bass:
+                on, off = swing(n.beat, S), swing(n.beat + n.length, S)
+                piece.add(ins.bass(n.midi, (off - on) * B * 0.92, 0.85 * vel), on * B, 0, 0.42)
+                st["bass"] = n.midi
+            return
         pcs = lambda c: [(ton + t + k) % 12 for t in c.tones]
 
         def place(pc, near):
@@ -362,6 +385,11 @@ class JazzGenre(Genre):
         s, ins, rng, add = piece.style, piece.inst, piece.rng, piece.add
         e = p.energy
         dg = 0.75 + 0.5 * e
+        if p.song is not None and p.song.drums:
+            for voice, beat, vel in p.song.drums:
+                name, gain, pan = SONG_DRUMS[voice]
+                add(getattr(ins, name)(vel), swing(beat, S) * B, pan, gain * dg)
+            return
         for h in (0, 2):                                         # the brush circles, one per half bar
             add(ins.swirl(2 * B), h * B, -0.15, 0.07 * dg)
         for b in (1, 3):                                         # brush taps and pedal hat on 2 and 4
@@ -380,7 +408,7 @@ class JazzGenre(Genre):
                 add(ins.ride(vel), beat * B, 0.35, 0.17 * dg)
             if e >= 0.6 and rng.random() < 0.5:                  # a snare "drop" on a swung off-beat
                 add(ins.tap(0.55), (int(rng.integers(4)) + S) * B, 0.1, 0.11 * dg)
-        if e >= 0.5 and p.section_bar == SECTION_BARS[p.section] - 1:   # a triplet pickup into the next section
+        if e >= 0.5 and p.section_bar == (p.bars or SECTION_BARS[p.section]) - 1:   # a triplet pickup into the next section
             for j in (1, 2):
                 add(ins.tap(0.5 + 0.15 * j), (3 + j / 3) * B, 0.1, 0.12 * dg)
 

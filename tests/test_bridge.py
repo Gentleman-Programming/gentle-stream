@@ -239,3 +239,82 @@ def test_a_genre_without_grooves_gets_none(fake):
     run, _ = fake
     s = GentleShell(binary=str(run('{"genre": "jazz", "groove": "bossa"}'))).interpret("x", Style(groove="bossa"))
     assert (s.genre, s.groove) == ("jazz", "")
+
+
+# ------------------------------------------------------------ songs
+def answers():
+    from tests.test_song import ANSWERS
+    return ANSWERS
+
+
+def compose(fake, stdout, mood="rainy night", current=None, recent=()):
+    run, argv = fake
+    style, usage = GentleShell(binary=str(run(stdout))).compose(mood, current or Style(), recent)
+    return style, usage, argv()[-1]
+
+
+def test_a_request_for_new_music_becomes_the_song_the_model_wrote(fake):
+    from gentle_stream.song import Song
+
+    styles = []
+    for a in answers():
+        style, usage, _ = compose(fake, jsonl(text(a["answer"])), a["mood"], Style(space=0.8, groove="bossa", drums="none"))
+        wrote = json.loads(a["answer"])
+        assert style.song == Song.from_dict(wrote["song"]) and style.mood == a["mood"] and usage.total == 17683
+        assert (style.name, style.key, style.bpm, style.space) == (wrote["name"], wrote["key"], wrote["bpm"], wrote["space"])
+        assert style.groove == "" and style.drums == wrote["drums"]        # nothing left of what was playing
+        styles.append(style)
+    assert len({s.song for s in styles}) == len(styles) == len({(s.key, s.mode) for s in styles})
+
+
+def test_the_prompt_asks_for_a_song_unlike_the_last_ones(fake):
+    from gentle_stream.genres import REGISTRY
+    from tests.test_song import SONG
+
+    current = Style(key="G", genre="jazz", bpm=91, song=SONG)
+    recent = (Style(key="A").brief(), current.brief())
+    _, _, prompt = compose(fake, '{"kind": "new"}', "un domingo con sol", current, recent)
+    assert "un domingo con sol" in prompt and all(f"- {line}" in prompt for line in recent)
+    playing = next(line for line in prompt.splitlines() if "Now playing:" in line)
+    assert '"bpm": 91' in playing and "song" not in playing and "progression" not in playing
+    assert "Keep what" not in prompt and "Never quote or imitate an existing tune" in prompt
+    spark = next(line for line in prompt.splitlines() if line.startswith("the song opens"))
+    keys = spark.split("key ")[1].split(";")[0].replace(" or ", ", ").split(", ")
+    assert len(keys) == 3 and not {"A", "G"} & set(keys)                    # keys nobody has heard lately
+    for name, genre in REGISTRY.items():
+        assert f"{name}: {genre.description}" in prompt and f"plays {genre.plays_song}" in prompt
+    _, _, again = compose(fake, '{"kind": "new"}', "un domingo con sol", current, recent)
+    assert spark not in again                                               # another start for the same request
+
+
+@pytest.mark.parametrize("answer, changed", [
+    ({"kind": "adjust", "bpm": 60}, {"bpm": 60.0}),
+    ({"kind": "adjust", "drums": "none"}, {"drums": "none"}),
+    ({"kind": "Adjust", "chords": "piano", "name": "X", "song": {"A": {"chords": "2:4"}}}, {"chords": "piano"}),
+    ({"energy": 0.2}, {"energy": 0.2}),                                    # a small model that forgets to say which
+])
+def test_an_adjustment_changes_what_it_names_and_keeps_the_song(fake, answer, changed):
+    from dataclasses import replace
+
+    from tests.test_song import SCORE
+
+    current = Style.from_dict({"name": "Mine", "key": "G", "chords": "nylon", "song": SCORE})
+    style, _, _ = compose(fake, json.dumps(answer), "más lento", current)
+    assert style == replace(current, mood="más lento", **changed)
+
+
+@pytest.mark.parametrize("answer", [{"kind": "new", "name": "Sol", "key": "E"}, {"name": "Sol", "key": "E"},
+                                    {"kind": "new", "name": "Sol", "key": "E", "song": {"form": "?", "A": "?"}}])
+def test_new_music_without_a_readable_score_still_gets_another_song(fake, answer):
+    from tests.test_song import SONG
+
+    style, _, _ = compose(fake, json.dumps(answer), "sol", Style(genre="jazz", song=SONG))
+    assert (style.name, style.key, style.genre) == ("Sol", "E", "jazz")
+    assert style.song is not None and style.song != SONG
+    assert style.progression == style.song.parts[0].degrees[:8]
+
+
+def test_an_answer_cut_short_is_an_error(fake):
+    cut = answers()[0]["answer"][:-40]                                      # only an inner object can still be read
+    with pytest.raises(InterpretError, match="no JSON"):
+        compose(fake, cut)

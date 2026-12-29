@@ -212,7 +212,7 @@ class TangoGenre(Genre):
     @staticmethod
     def _level(p) -> float:
         """The form's energy times a swell across the section."""
-        n = SECTION_BARS.get(p.section, 4)
+        n = p.bars or SECTION_BARS.get(p.section, 4)
         swell = 0.75 + 0.45 * min(1.0, p.section_bar / max(1, n - 1))
         return MIX * (0.35 + 0.65 * p.energy) * swell
 
@@ -235,7 +235,7 @@ class TangoGenre(Genre):
         held = len(p.bass) == 1 and p.bass[0].length >= 4          # a moment's tonic pedal or final root
         approach = next((n.midi for n in p.bass if n.beat == 3.5), None)
         part = CHORD_PART[s.chords]
-        last = p.section_bar == SECTION_BARS.get(p.section, 4) - 1
+        last = p.section_bar == (p.bars or SECTION_BARS.get(p.section, 4)) - 1
 
         for (h, chord), fig, root in zip(halves, figs, roots):
             vc = self._voicing(piece, chord, k)

@@ -155,6 +155,7 @@ class PlayerClient:
         self.now = NowPlaying(Style.from_dict(now["style"]), now["piece"], now["bar"],
                               now.get("seed"), now.get("playlist"))   # a v0.2.0 player answers neither
         self.style = Style.from_dict(state["style"])   # rendered, maybe not audible yet: the base for a mood
+        self.recent = tuple(state.get("recent", ()))    # an older player does not answer it
         self.device, self.device_missing = state.get("device"), state.get("device_missing")
 
     def _control(self, cmd: str, **args) -> None:

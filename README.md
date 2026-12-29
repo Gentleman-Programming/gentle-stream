@@ -41,13 +41,19 @@ pick, and gentle-stream composes and synthesizes the rest live, bar by bar.
 
 ### Moods, not settings — Say how it should feel
 
-Describe a feeling, a concept, a place or a scene, in any language. Gentle Shell turns it into musical parameters (genre, groove, key, mode, tempo, progression, instruments, energy, brightness, swing, vinyl, space, melody density) with **the model you choose**. The new style starts at the next bar while the current one keeps playing. A request takes a few seconds; if it fails, the status line says so and the music is untouched.
+Describe a feeling, a concept, a place or a scene, in any language. Gentle Shell turns it into **a new song, written for that request** by the model you choose: its form, chords, melody, bass and drums, next to the key, tempo and sound. Ask for a change instead (*"slower"*, *"no drums"*, *"more piano"*) and the song that is playing changes and goes on. Either starts at the next bar while the music keeps playing. A request takes a few seconds; if it fails, the status line says so and the music is untouched.
+
+---
+
+### Another request, another song — Not the same one with other instruments
+
+The model writes a compact score and the engine plays it: it keeps the melody on the chords, thins what is crowded, leaves room to breathe and varies the song every time it comes around, so it never ends. `n` gives another song of the same mood right away: the engine writes it, without a model call. See [Songs](#songs).
 
 ---
 
 ### Real composition — Not a loop
 
-A composer plans every piece with a **song form** (intro → A → B → A' → breakdown → B' → release, then the form loops with fresh variation), cadences that resolve, passing chords, an occasional key lift, a **motif** developed by repetition, sequence, inversion and augmentation, a counter-melody in contrary motion and a bass line that walks into the next chord. Press `n` and you get a new piece with the same mood: new key, progression and melody, on the same groove.
+Before your first request, and wherever a score says nothing, a composer plans every piece with a **song form** (intro → A → B → A' → breakdown → B' → release, then the form loops with fresh variation), cadences that resolve, passing chords, an occasional key lift, a **motif** developed by repetition, sequence, inversion and augmentation, a counter-melody in contrary motion and a bass line that walks into the next chord. Press `n` and you get a new piece with the same mood: new key, progression and melody.
 
 ---
 
@@ -71,7 +77,7 @@ The engine renders one bar at a time, with note tails ringing into the next bar,
 
 ### Saved prompts — Keep what you love
 
-Press `s` to save what is playing under a name. gentle-stream stores the prompt **and the musical parameters it produced**, so pressing `p` later brings that sound back instantly, with no model call. Every piece is still newly generated.
+Press `s` to save what is playing under a name. gentle-stream stores the prompt **and the musical parameters it produced**, so pressing `p` later brings that sound back instantly, with no model call: the same song when it was written for a request, a newly generated piece otherwise.
 
 ---
 
@@ -134,8 +140,8 @@ gentle-stream --help                                      # every flag and key
 ```mermaid
 flowchart LR
     M["Your mood<br/><i>rainy night in a small café</i>"] --> GS["gentle-shell -p --mode json<br/>with the model you chose"]
-    GS --> S["JSON style<br/>genre · key · mode · bpm<br/>progression · instruments · colour"]
-    S --> C["Composer<br/>song form · harmony · motifs<br/>counter-melody · bass"]
+    GS --> S["JSON style and song<br/>genre · key · mode · bpm · colour<br/>form · chords · melody · bass · drums"]
+    S --> C["Arranger<br/>plays the song: harmony, voices,<br/>variation (or the shared composer)"]
     C --> G["Genre<br/>voices · rhythm · drums"]
     G --> I["Instruments<br/>procedural or FluidR3_GM"]
     I --> MC["Master chain<br/>reverb · compressor · tape"]
@@ -145,8 +151,9 @@ flowchart LR
 | Stage | Module | What happens |
 | :--- | :--- | :--- |
 | **Mood** | `bridge.py` | Runs `gentle-shell -- -p --mode json --no-session -nt -ns -np -nc --no-mcp --no-themes --no-skill-registry --thinking off [--model …] "<prompt>"`, reads the answer and token usage from the final assistant `message_end` event, and extracts one JSON object |
-| **Style** | `style.py` | Validates and clamps every field (`name`, `genre`, `key`, `mode`, `bpm`, `progression`, `chords`, `lead`, `drums`, `energy`, `brightness`, `swing`, `vinyl`, `space`, `lead_density`, `groove`); anything missing or invalid keeps the current value |
-| **Composer** | `composer.py` | Decides **what** plays in each bar: section, energy, chord, key lift, active layers, and the notes of the lead, counter-melody and bass. Pure and deterministic per seed |
+| **Style** | `style.py` | Validates and clamps every field (`name`, `genre`, `key`, `mode`, `bpm`, `progression`, `chords`, `lead`, `drums`, `energy`, `brightness`, `swing`, `vinyl`, `space`, `lead_density`, `groove`, `song`); anything missing or invalid keeps the current value |
+| **Song** | `song.py`, `songwriter.py` | The written score: reads the model's compact notation, drops what is broken, and stores it back as written. `songwriter.py` writes another one for `n` |
+| **Composer** | `arranger.py`, `composer.py` | Plays the song (`arranger.py`) or, without one, writes the piece from the seed (`composer.py`). Decides **what** plays in each bar: section, energy, chord, key lift, active layers, and the notes of the lead, counter-melody and bass. Pure and deterministic per seed |
 | **Genre** | `genres/` | Decides **how** it sounds: voices, chord rhythm (sustained, comped, arpeggiated, strummed…), drum patterns and master settings |
 | **Instruments** | `genres/*.py`, `synth.py`, `samples.py` | Procedural oscillators, envelopes and filters, or FluidR3_GM notes rendered offline by FluidSynth and level-matched to the procedural voices |
 | **Engine** | `engine.py`, `mastering.py` | Mixes each bar into a buffer whose tails ring into later bars, then applies the stateful master chain: vinyl, room, procedural-IR convolution reverb, tape wow, tone, RMS bus compressor, tape saturation |
@@ -164,7 +171,7 @@ Model extensions stay enabled on purpose: some providers (such as `claude-bridge
 | Key | Action |
 | :--- | :--- |
 | `space` | Play / pause (smooth fade, no clicks) |
-| `n` | Next piece with the same mood: new key, progression and melody, on the same groove |
+| `n` | Next song with the same mood: new key, form, chords, melody and rhythm, right away and without a model call |
 | `/` | Describe a mood; `Enter` sends it, `Esc` leaves the input |
 | `m` | Choose the model Gentle Shell uses (listed from `gentle-shell -- --list-models`); `Enter` picks, `Esc` keeps the current one |
 | `o` | Choose the audio output device; the music moves to it without restarting (see [Output device](#output-device)) |
@@ -225,7 +232,7 @@ Add `--json` to any `ctl` command and it prints one stable envelope per call on 
 | `ctl start --json` | Start or attach to the player, then the snapshot |
 | `ctl play` · `pause` · `toggle` · `next --json` | The action, then the resulting snapshot |
 | `ctl volume N --json` | Set the volume to `N`, a whole percent `0`–`100` |
-| `ctl mood "text" --json` | Interpret `text` into a style and queue it |
+| `ctl mood "text" --json` | Turn `text` into a new song, or into a change of the one playing, and queue it |
 | `ctl stop --json` | Stop the music and end the player |
 
 **Success** prints one line whose shape is the snapshot plus `ok`:
@@ -323,7 +330,7 @@ The cost is the one Gentle Shell reports, in US dollars. Providers used through 
 
 ## Saved pieces and playlists
 
-A saved prompt brings back the sound with new notes; a saved **piece** plays the same notes again, because it also keeps the seed. Pieces are saved from the terminal or by an app, and can be grouped in playlists.
+A saved prompt brings back the sound and the song, if it has one, with new variations; a saved **piece** plays the same notes again from start to end, because it also keeps the seed. Pieces are saved from the terminal or by an app, and can be grouped in playlists.
 
 ```bash
 gentle-stream ctl save "Late café" --playlist "Night work"   # the piece you are hearing right now
@@ -353,11 +360,11 @@ The snapshot is the one of [`ctl status --json`](#machine-interface---json). The
 ```
 
 - **Player:** only `save`, `play-piece`, `play-playlist` and an export without an id need the music on (`nothing_playing` otherwise), and none of them starts it. A playlist that is playing keeps the pieces it had when it started.
-- **Export:** renders offline from the style and the seed, without the audio device or the player: the song form once and its tail. The file appears whole or not at all, and an existing one is refused (`exists`) unless you add `--force`.
+- **Export:** renders offline from the style and the seed, without the audio device or the player: the song's own form once and its tail. The file appears whole or not at all, and an existing one is refused (`exists`) unless you add `--force`.
 - **Same notes:** the notes of a style and a seed belong to one version of gentle-stream, so each piece records its `engine`. A piece may sound different after installing or removing the sampled instruments.
 - **File:** `~/.config/gentle-stream/library.json` (or `$XDG_CONFIG_HOME/gentle-stream/library.json`), mode `0600`, rewritten atomically under a lock, so several processes never lose each other's changes. A damaged file is reported and never overwritten, and unknown fields are kept. `presets.json` is a separate file and is not touched.
 
-Over the player's socket, the `state` answers the same about the audible piece in `now`: `style`, `seed`, `engine` and `playlist` (the playlist's name, or `null`), next to its `groove` and the `grooves` to choose from.
+Over the player's socket, the `state` answers the same about the audible piece in `now`: `style`, `seed`, `engine` and `playlist` (the playlist's name, or `null`), next to its `groove` and the `grooves` to choose from. A `style` carries its score in `song`, or `null`; the `state` also answers `recent`, the last four pieces in a line each. `set_style` with the `song` that is playing adjusts it from the same bar; any other style starts a piece.
 
 <div align="right"><a href="#top">Back to top</a></div>
 
@@ -388,6 +395,38 @@ The genre is part of the style: it shows on the details line, survives `n` and i
 
 The four shared tone colours (`piano`, `rhodes`, `nylon`, `pad`) mean something different in each genre (in chiptune they are pulse widths, in rock they are guitars), so the model's answer schema and saved prompts stay the same everywhere.
 
+### Songs
+
+A request for new music comes back as a song. The model is told the key, tempo, form, chords and first notes of the last four pieces, as what to avoid, and gets a different starting point each time. The score travels in the style as `song`, so a saved prompt or piece brings it back:
+
+```json
+{"form": ["ventana A 6 .2 cl", "taza B 8 .42 cbdl"],
+ "A": {"chords": "2-7:4 5-7:2 7:2 1-9:4", "melody": "r:.5 1:.5 2:.5 1:.5 -1:1.5 1:.5 2:1.5 1:.5 0:1 r:1", "register": "mid",
+       "bass": "1:2.5 5:.5 1:1", "comp": "down x.....x...x.....", "kick": "X.........x.....", "rim": "........x......."},
+ "B": {"chords": "6-7:6 3-add9:2 4-9:4", "melody": "5:1.5 6:.5 5:1 3:1 7:2 r:2", "comp": "broken", "groove": "bossa"}}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `form` | Up to 12 sections, 8 to 96 bars in all: name, part, bars, energy, and what plays (`c` chords, `b` bass, `d` drums, `l` lead) |
+| `chords` | `degree-colour/bass:beats`: colour `7`, `9`, `add9`, `sus`, `dom` or none; `/3` puts the third in the bass. Chords change on beats 1 and 3 and last from half a bar to several |
+| `melody` | `step:beats`, `r` rests. Step 1 is the tonic, 8 the one above, 0 the note below 1. One phrase, up to 8 bars; `register` is `low`, `mid` or `high` |
+| `bass` | One or two bars of chord tones (`1`, `3`, `5`, `7`, `8`), `a` for an approach to the next chord |
+| `comp` | `block`, `strum`, `up`, `down`, `broken`, `stabs` or `pad`, and optionally where, on a step grid |
+| Drums | `kick`, `snare`, `rim`, `hat`, `shaker`, `conga` as 8, 16 or 32 steps (12 or 24 for triplets): `X` accent, `x` hit, `o` ghost; or a `groove` |
+
+- **What is missing or broken** is left out and played as before songs existed: the shared composer's melody, the genre's own chords, bass or drums. If a model asks for new music and writes no usable score, the engine writes the song.
+- **Adjustments** keep the score, the seed and the bar: *"slower"* changes the tempo of the song you are hearing.
+- **Over and over:** the first time through is the score; later ones vary it with ornaments, an octave, a layer that drops out or a counter-melody.
+- **`n`** writes another song in the engine: another key, tempo, form, chord lines, motif, bass and rhythm, with the same mood, mode and energy. It is instant and free; a model would take several seconds.
+- **Only 4/4.** The engine, the genres' patterns and the chord grid count four beats per bar. A triplet grid gives a 6/8 feel.
+
+| Genre | What it plays of a song |
+| :--- | :--- |
+| `lofi`, `jazz`, `bossanova` | Everything. In jazz it swings; without `bass`, `comp` or drums in the score, jazz walks and comps, and bossa nova plays its batida and clave |
+| `ambient` | Melody, harmony, form, comp over the pads, and a sustained bass on the chord roots; no drums |
+| The other ten | Form, energy, harmony and melody, with their own chord rhythm, bass and drums |
+
 ### Grooves
 
 A groove is a named rhythmic base: where the kick, the snare, the hats, the bass and the chords fall, and how they swing. Another groove makes the same piece feel like another song. Lo-fi has eight; the other genres keep their own patterns for now.
@@ -403,7 +442,7 @@ A groove is a named rhythmic base: where the kick, the snare, the hats, the bass
 | `broken-beat` | Kick and snare trade dotted 8ths; the backbeat lands on the and of 2 and on 4 |
 | `drumless` | No kick or snare: a hand drum and a shaker around long chords |
 
-A new mood brings a new groove, unless you ask to keep the rhythm; `n` keeps it, and so do saved prompts and pieces. A style saved without a groove sounds exactly as it did. To change only the rhythm, choose one yourself: the piece goes on with its genre, key, tempo, chords and instruments, and the new groove starts at the next bar.
+A [song](#songs) brings its own rhythm, which may be one of these; choosing a groove by hand plays the song on it. Saved prompts and pieces keep theirs. A style saved without a groove sounds exactly as it did. To change only the rhythm, choose one yourself: the piece goes on with its genre, key, tempo, chords and instruments, and the new groove starts at the next bar.
 
 ```bash
 gentle-stream ctl grooves            # the ones of the current genre; > marks the one playing
@@ -491,7 +530,7 @@ Optional: `gentle-stream setup-samples --recorded` also downloads a library of r
 
 ## Originality
 
-All music is generated: the composer builds every melody, counter-melody, bass line and progression from scratch for each piece. The model is told to **never reproduce existing melodies, songs, riffs or soundtracks**, even when your mood names one; it only captures the general feel (genre, tempo, colour, energy). Model answers are reduced to bounded parameters, so a model cannot inject notes.
+All music is generated: every melody, bass line and progression is written for the piece, by the model you chose or by the engine. The model is told to **never reproduce existing melodies, songs, riffs or soundtracks**, even when your mood names one; it only captures the general feel (genre, tempo, colour, energy). When the model writes the song, its melody is asked for from scratch, read as a bounded score in scale steps (never audio or a file), and adapted to the harmony by the engine. No check can prove a melody resembles nothing that exists.
 
 <div align="right"><a href="#top">Back to top</a></div>
 
@@ -507,6 +546,9 @@ All music is generated: the composer builds every melody, counter-melody, bass l
 | [`src/gentle_stream/app.py`](src/gentle_stream/app.py) | Textual TUI, theme, spectrum, model picker, save and saved-prompt dialogs |
 | [`src/gentle_stream/bridge.py`](src/gentle_stream/bridge.py) | Gentle Shell call, prompt, JSON and token-usage parsing, cancellation |
 | [`src/gentle_stream/style.py`](src/gentle_stream/style.py) | The musical parameters and their validation; `n` variations |
+| [`src/gentle_stream/song.py`](src/gentle_stream/song.py) | The written score and its notation |
+| [`src/gentle_stream/songwriter.py`](src/gentle_stream/songwriter.py) | Writes another song of the same mood (`n`) |
+| [`src/gentle_stream/arranger.py`](src/gentle_stream/arranger.py) | Plays a written song: fits it to the harmony, varies it |
 | [`src/gentle_stream/composer.py`](src/gentle_stream/composer.py) | Song form, harmony, motif development, counter-melody, bass |
 | [`src/gentle_stream/engine.py`](src/gentle_stream/engine.py) | Bar-by-bar rendering and the master chain |
 | [`src/gentle_stream/moments.py`](src/gentle_stream/moments.py) | Moments: the arc of each kind, tempo fitting, offline rendering and WAV export |

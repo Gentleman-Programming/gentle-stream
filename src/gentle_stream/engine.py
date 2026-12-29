@@ -11,7 +11,8 @@ instruments of `recorded` in front of FluidR3_GM when they are installed too), i
 treatment and drum patterns, and its master-chain settings (convolution reverb, room, vinyl, tape wow, tone, bus
 compressor from `mastering`, final tape saturation). Style changes and "next" requests are queued from any thread
 and applied at the next bar boundary. A style queued with a seed plays that exact piece; a queued playlist plays each
-of its pieces once through the song form (`PIECE_BARS`), in order and around again.
+of its pieces once through the song form (`piece_bars`), in order and around again. A style with a written song plays
+that score (`arranger.SongComposer`); queued again with other parameters, it goes on from the same bar.
 
 A moment (`moments`) passes a finite `form`: the bars carry cues the engine turns into the genre's `roll`, `impact`
 and `stinger` hooks, and once the form is over ("end") nothing new is scheduled: the last chord and the reverb ring
@@ -30,6 +31,7 @@ import numpy as np
 from . import genres
 from . import recorded as _recorded
 from . import samples as _samples
+from .arranger import SongComposer
 from .composer import PIECE_BARS, Composer, Section
 from .genres.base import Piece
 from .genres.lofi import Instruments  # noqa: F401  (re-exported: the procedural lo-fi voices)
@@ -38,7 +40,13 @@ from .style import DEFAULT, KEYS, Style
 from .synth import SR, StatefulFilter, _sos, bp, hp, lp, mtof  # noqa: F401  (re-exported)
 
 IR_SEED = 1
+RECENT = 4    # pieces a new song is told to differ from
 RAMP = 0.05   # seconds over which a changed master gain glides to its new value
+
+
+def piece_bars(style: Style) -> int:
+    """The bars of a whole piece: its song form once."""
+    return PIECE_BARS if style.song is None else style.song.bars
 
 
 @lru_cache(maxsize=16)
@@ -89,6 +97,7 @@ class Engine:
         self._reverb: ConvolutionReverb | None = None
         self._comp = Compressor(sr)
         self._last: dict[str, float] = {}   # master gains of the previous bar (see `_glide`)
+        self.recent: tuple[str, ...] = ()   # the last pieces in a few words (`Style.brief`), oldest first
         self._start_piece(style, form)
 
     # ------------------------------------------------------------ control (any thread)
@@ -134,10 +143,20 @@ class Engine:
         self.bar = 0
         ton = 48 + KEYS.index(style.key)
         self.ton = ton - 12 if ton > 54 else ton
-        self.composer = Composer(style, self.seed, self.ton, self.genre.chord, form)
+        if style.song is not None and form is None:   # a moment has its own form: the shared composer fills it
+            self.composer = SongComposer(style, self.seed, self.ton, self.genre.chord, self.genre.lead_rate)
+        else:
+            self.composer = Composer(style, self.seed, self.ton, self.genre.chord, form)
+        self.recent = (*self.recent, style.brief())[-RECENT:]
         self.section = self.composer.plan(0).section
         self._piece = Piece(style, self.rng, self.inst, self.ton, self.sr, self._acc)
         self.genre.start(self._piece)
+
+    def _adjust(self, style: Style) -> None:
+        """The song playing with other parameters: the same notes, from the bar it was at."""
+        bar, piece, recent = self.bar, self.piece, self.recent
+        self._start_piece(style, seed=self.seed)
+        self.bar, self.piece, self.recent = bar, piece, (*recent[:-1], self.recent[-1])
 
     # ------------------------------------------------------------ rendering
     def render_bar(self) -> np.ndarray:
@@ -149,12 +168,15 @@ class Engine:
             self._pending_groove = None
         if style is not None:
             self.playlist = None
-            self._start_piece(style, seed=seed)
+            if seed is None and style.song is not None and style.song == self.style.song:
+                self._adjust(style)
+            else:
+                self._start_piece(style, seed=seed)
         elif playlist is not None:
             self.playlist, self._pieces = playlist
             self._piece_at = 0
             self._start_piece(self._pieces[0][0], seed=self._pieces[0][1])
-        elif self.playlist is not None and (nxt or self.bar >= PIECE_BARS):
+        elif self.playlist is not None and (nxt or self.bar >= piece_bars(self.style)):
             self._piece_at = (self._piece_at + 1) % len(self._pieces)
             style, seed = self._pieces[self._piece_at]
             self._start_piece(style, seed=seed)
