@@ -1,3 +1,4 @@
+import threading
 import time
 
 import numpy as np
@@ -208,7 +209,8 @@ def test_spectrum_bands_are_balanced_from_left_to_right():
     assert np.abs(np.diff(bands)).mean() < 0.05       # neighbouring columns are similar, no holes or spikes
 
 
-def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(monkeypatch):
+@pytest.mark.parametrize("device", [None, 4])
+def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(monkeypatch, device):
     """A Python callback runs on the device's real-time thread and waits for the GIL there, which stalls the
     device for every application. The default stream must hand PortAudio no callback and write blocks instead."""
     import sys
@@ -244,9 +246,10 @@ def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(mon
         outdata[:] = len(calls)
 
     stream = _default_stream(samplerate=44100, channels=2, dtype="float32", blocksize=64, latency="high",
-                             callback=callback)
+                             device=device, callback=callback)
     out, = opened
-    assert out.kw == {"samplerate": 44100, "channels": 2, "dtype": "float32", "blocksize": 64, "latency": "high"}
+    assert out.kw == {"samplerate": 44100, "channels": 2, "dtype": "float32", "blocksize": 64, "latency": "high",
+                      "device": device}
     assert out.writes == [] and out.events == []          # nothing plays before start
     stream.start()
     deadline = time.monotonic() + 5
@@ -261,3 +264,300 @@ def test_the_device_is_fed_by_blocking_writes_and_never_by_a_python_callback(mon
     assert set(calls) == {64}
     for i, block in enumerate(out.writes, start=1):       # each block is what the callback produced, in order
         assert block.shape == (64, 2) and block.dtype == np.float32 and (block == i).all()
+
+
+@pytest.mark.parametrize("forced", [False, True])
+def test_stop_submits_the_in_flight_block_unless_aborted(monkeypatch, forced):
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    entered, release = threading.Event(), threading.Event()
+    events = []
+
+    def callback(data, *args):
+        data[:] = 7
+        entered.set()
+        release.wait(5)
+
+    def abort():
+        events.append("abort")
+        release.set()
+
+    # Release only once stop has signalled the writer, without racing a sleep against the grace period.
+    join = threading.Thread.join
+
+    def on_join(thread, timeout=None):
+        if not forced and thread.name == "gentle-stream-writer":
+            release.set()
+        return join(thread, timeout)
+
+    output = types.SimpleNamespace(start=lambda: None, write=lambda data: events.append(float(data[0, 0])),
+                                   abort=abort, stop=lambda: events.append("stop"), close=lambda: events.append("close"))
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=lambda **kw: output))
+    monkeypatch.setattr(threading.Thread, "join", on_join)
+    stream = _default_stream(callback=callback, blocksize=64, channels=2, dtype="float32")
+    stream.start()
+    try:
+        assert entered.wait(1)
+        stream.stop()
+    finally:
+        release.set()
+        stream.close()
+    assert events == (["abort", "close"] if forced else [7, "stop", "close"])
+
+
+def test_stop_aborts_a_stalled_write_before_closing(monkeypatch):
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    writing, aborted = threading.Event(), threading.Event()
+    events = []
+
+    def write(data):
+        events.append("write")
+        writing.set()
+        if aborted.wait(2):
+            events.append("unblocked")
+            raise OSError("write cancelled")
+
+    output = types.SimpleNamespace(start=lambda: None, write=write, abort=aborted.set,
+                                   stop=lambda: events.append("stop"), close=lambda: events.append("close"))
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=lambda **kw: output))
+    stream = _default_stream(callback=lambda *args: None, blocksize=64, channels=2, dtype="float32")
+    stream.start()
+    assert writing.wait(1)
+    started = time.monotonic()
+    stream.stop()
+    stream.close()
+    assert time.monotonic() - started < 1
+    assert events == ["write", "unblocked", "close"]
+
+
+def test_close_waits_for_a_write_that_outlives_abort_without_blocking_shutdown(monkeypatch):
+    import sys
+    import types
+
+    from gentle_stream.player import _default_stream
+
+    writing, release, closed = threading.Event(), threading.Event(), threading.Event()
+    events = []
+
+    def write(data):
+        writing.set()
+        release.wait(5)
+        events.append("finished")
+
+    def close():
+        events.append("close")
+        closed.set()
+
+    output = types.SimpleNamespace(start=lambda: None, write=write, abort=lambda: events.append("abort"), close=close)
+    monkeypatch.setitem(sys.modules, "sounddevice", types.SimpleNamespace(OutputStream=lambda **kw: output))
+    stream = _default_stream(callback=lambda *args: None, blocksize=64, channels=2, dtype="float32")
+    stream.start()
+    try:
+        assert writing.wait(1)
+        stream.stop()
+        stream.close()
+        stream.close()
+        assert events == ["abort"]
+    finally:
+        release.set()
+    assert closed.wait(1)
+    stream.close()
+    assert events == ["abort", "finished", "close"]
+
+
+# ------------------------------------------------------------ output device
+@pytest.fixture
+def switchable():
+    """A started player whose factory records every stream and refuses the device "broken"."""
+    streams = []
+
+    def factory(device=None, **kw):
+        if device == "broken":
+            raise OSError("Device unavailable")
+        streams.append(FakeStream(device=device, **kw))
+        return streams[-1]
+
+    p = Player(Engine(Style(name="First"), seed=1), stream_factory=factory, prebuffer=0.5)
+    p.start()
+    wait_for(lambda: p.buffered_seconds >= 0.5)
+    yield p, streams
+    p.close()
+
+
+def test_with_no_device_chosen_the_stream_opens_on_the_system_default(player):
+    p, stream = player
+    assert p.device is None and stream.kw["device"] is None
+
+
+def test_a_device_chosen_before_start_is_the_one_opened():
+    streams = []
+    p = Player(Engine(Style(name="First"), seed=1), stream_factory=lambda **kw: streams.append(FakeStream(**kw))
+               or streams[-1], prebuffer=0.3, device=4)
+    p.set_device(5)                                # not started yet: only remembered
+    assert streams == []
+    p.start()
+    try:
+        assert len(streams) == 1 and streams[0].kw["device"] == 5 and p.device == 5
+    finally:
+        p.close()
+
+
+def test_set_device_moves_the_music_to_a_new_stream_without_restarting_the_piece(switchable):
+    p, streams = switchable
+    old = streams[0]
+    pull_seconds(old, 0.5)
+    now, position = p.now, p.position
+    p.set_device(2)
+    assert len(streams) == 2 and streams[1].kw["device"] == 2 and p.device == 2
+    assert streams[1].active and not old.active
+    assert p.buffered_seconds > 0                  # the queued audio was kept
+    x = pull_seconds(streams[1], 0.3)
+    assert np.max(np.abs(x)) > 0.01 and p.now.piece == now.piece and p.position > position
+    assert p.underruns == 0
+
+
+def test_a_device_that_cannot_be_opened_leaves_the_old_stream_playing(switchable):
+    p, streams = switchable
+    with pytest.raises(OSError, match="Device unavailable"):
+        p.set_device("broken")
+    assert len(streams) == 1 and streams[0].active and p.device is None
+    assert np.max(np.abs(pull_seconds(streams[0], 0.5))) > 0.01
+
+
+def test_a_new_stream_that_fails_to_start_brings_the_old_device_back(switchable):
+    p, streams = switchable
+    real = FakeStream.start
+
+    def start(self):
+        if self.kw.get("device") == 9:
+            raise OSError("cannot start")
+        real(self)
+
+    FakeStream.start = start
+    try:
+        with pytest.raises(OSError, match="cannot start"):
+            p.set_device(9)
+    finally:
+        FakeStream.start = real
+    assert p.device is None and streams[-1].kw["device"] is None and streams[-1].active
+    assert np.max(np.abs(pull_seconds(streams[-1], 0.3))) > 0.01
+
+
+def test_switching_while_closing_never_leaves_a_stream_open(switchable):
+    p, streams = switchable
+    t = threading.Thread(target=lambda: [p.set_device(i % 3) for i in range(20)])
+    t.start()
+    p.close()
+    t.join(5)
+    assert not any(s.active for s in streams)
+
+
+def test_a_switch_after_the_stream_was_lost_opens_the_new_device(switchable):
+    p, streams = switchable
+    real = FakeStream.start
+
+    def start(self):
+        if self.kw.get("device") == 9:
+            raise OSError("cannot start")          # the new device fails to start...
+        real(self)
+
+    factory = p._factory
+
+    def gone(device=None, **kw):
+        if device is None:
+            raise OSError("Device unavailable")    # ...and the old one was unplugged meanwhile
+        return factory(device=device, **kw)
+
+    FakeStream.start, p._factory = start, gone
+    try:
+        with pytest.raises(OSError, match="cannot start"):
+            p.set_device(9)
+    finally:
+        FakeStream.start = real
+    assert not any(s.active for s in streams)      # silent now: the error was raised, not swallowed
+    p.set_device(2)
+    assert streams[-1].kw["device"] == 2 and streams[-1].active and p.device == 2
+    assert np.max(np.abs(pull_seconds(streams[-1], 0.3))) > 0.01
+
+
+def test_concurrent_switches_keep_one_stream_and_exact_audio():
+    lock, state = threading.Lock(), {"active": 0, "max": 0}
+    pulled, rendered = [], []
+
+    class Threaded(FakeStream):
+        def start(self):
+            with lock:
+                state["active"] += 1
+                state["max"] = max(state["max"], state["active"])
+            self.active, self._halt = True, threading.Event()
+
+            def run():
+                while not self._halt.is_set():
+                    self.pull()
+                    time.sleep(0.005)
+
+            self._t = threading.Thread(target=run, daemon=True)
+            self._t.start()
+
+        def stop(self):
+            if self.active:
+                self._halt.set()
+                self._t.join()
+                self.active = False
+                with lock:
+                    state["active"] -= 1
+
+    streams = []
+    p = Player(Engine(Style(name="First"), seed=1), stream_factory=lambda **kw: streams.append(Threaded(**kw))
+               or streams[-1], prebuffer=0.5)
+    pull, render = p._pull, p.engine.render_bar
+    p._pull = lambda n: pulled.append(pull(n)) or pulled[-1]
+    p.engine.render_bar = lambda: rendered.append(render()) or rendered[-1]
+    p.start()
+    ts = [threading.Thread(target=lambda: [p.set_device(i % 3) for i in range(40)]) for _ in range(4)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(10)
+    p.close()
+    out = np.concatenate(pulled)
+    assert state["max"] == 1 and not any(s.active for s in streams)
+    assert p.underruns == 0 and np.array_equal(out, np.concatenate(rendered)[:len(out)])
+
+
+# ------------------------------------------------------------ saved pieces
+def test_now_names_the_seed_of_the_audible_piece_not_of_the_one_rendered_ahead(player):
+    p, stream = player
+    pull_seconds(stream, 0.3)
+    audible = p.engine.seed
+    p.set_style(Style(name="Ahead"))
+    wait_for(lambda: pull_seconds(stream, 0.05) is not None and p.engine.style.name == "Ahead")
+    assert p.engine.seed != audible
+    assert (p.now.style.name, p.now.seed) == ("First", audible)
+
+
+def test_play_piece_starts_right_away_with_its_seed_and_resumes_a_paused_player(player):
+    p, stream = player
+    pull_seconds(stream, 0.3)
+    p.pause()
+    p.play_piece(Style(name="Saved"), 77)
+    assert p.playing
+    stream.pull()
+    assert (p.now.style.name, p.now.seed, p.now.bar) == ("Saved", 77, 0)
+
+
+def test_play_playlist_starts_right_away_on_its_first_piece(player):
+    p, stream = player
+    p.play_playlist("Night", [(Style(name="One"), 1), (Style(name="Two"), 2)])
+    stream.pull()
+    assert (p.now.style.name, p.now.seed, p.now.playlist) == ("One", 1, "Night")
+    p.next()
+    stream.pull()
+    assert (p.now.style.name, p.now.seed) == ("Two", 2)

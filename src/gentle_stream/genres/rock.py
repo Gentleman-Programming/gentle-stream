@@ -360,7 +360,7 @@ class RockGenre(Genre):
     def _drums(self, piece, p, metal, B):
         ins, add, rng, e = piece.inst, piece.add, piece.rng, p.energy
         dg = 0.75 + 0.35 * e
-        last = p.section_bar == SECTION_BARS.get(p.section, 4) - 1 and e >= 0.5
+        last = p.section_bar == (p.bars or SECTION_BARS.get(p.section, 4)) - 1 and e >= 0.5
         big = p.section.startswith("B")
         if p.section_bar == 0:
             add(ins.crash(), 0.0, 0.35, 0.5 * dg)

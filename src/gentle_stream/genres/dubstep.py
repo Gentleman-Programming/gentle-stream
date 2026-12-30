@@ -348,7 +348,10 @@ class DubstepGenre(Genre):
         e, k = p.energy, p.key_offset
         drop = p.section in DROPS and e >= DROP_ENERGY
         quiet = p.section in ("intro", "breakdown")
-        build = p.section in BUILD_BEFORE and p.section_bar == LENGTHS[p.section] - 1
+        if p.bars:   # a written song: into whichever section drops
+            build = p.following in DROPS and not drop and p.section_bar == p.bars - 1
+        else:
+            build = p.section in BUILD_BEFORE and p.section_bar == LENGTHS[p.section] - 1
 
         # dark pad: the chord as root plus voice-led upper tones (loud when sparse, a bed under the drop)
         segments = [(p.chord, 0.0, 4.0 if p.passing is None else 2.0)]

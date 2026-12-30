@@ -25,13 +25,41 @@ from gentle_stream.style import Style
 REPO = str(Path(__file__).resolve().parents[1])
 
 
+FAKE_DEVICES = [
+    {"index": 0, "name": "MacBook Pro Microphone", "max_input_channels": 1, "max_output_channels": 0},
+    {"index": 1, "name": "MacBook Pro Speakers", "max_input_channels": 0, "max_output_channels": 2},
+    {"index": 2, "name": "Studio Display Speakers", "max_input_channels": 0, "max_output_channels": 2},
+    {"index": 3, "name": "BlackHole 2ch", "max_input_channels": 2, "max_output_channels": 2},
+]
+BROKEN_DEVICE = 3   # FakeAudio refuses to open it, like a device that is busy or was just unplugged
+
+
+def fake_devices(device=None, kind=None):
+    """sounddevice.query_devices stand-in: two speakers, a loopback device and a microphone (input only)."""
+    if kind == "output":
+        return FAKE_DEVICES[1]
+    return FAKE_DEVICES
+
+
+def no_devices(device=None, kind=None):
+    raise OSError("PortAudio library not found")
+
+
 class FakeAudio:
     """sounddevice.OutputStream stand-in for the daemon process: a thread pulls the callback 4x faster than real
-    time, so "now playing" advances like on a real device, only quicker."""
+    time, so "now playing" advances like on a real device, only quicker. Every stream it opens is logged (its
+    device, one line each) to $GENTLE_STREAM_FAKE_AUDIO_LOG."""
 
     SPEED = 4
 
-    def __init__(self, callback, samplerate, blocksize, **kw):
+    def __init__(self, callback, samplerate, blocksize, device=None, **kw):
+        if device == BROKEN_DEVICE:
+            import sounddevice as sd
+
+            raise sd.PortAudioError("Device unavailable")
+        if log := os.environ.get("GENTLE_STREAM_FAKE_AUDIO_LOG"):
+            with open(log, "a") as f:
+                f.write(f"{device}\n")
         self.callback, self.sr, self.blocksize = callback, samplerate, blocksize
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -88,6 +116,9 @@ def runtime(monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(root / "cache"))     # no soundfont: fast procedural instruments
     monkeypatch.setenv("PYTHONPATH", REPO)                          # the daemon imports FakeAudio from here
     monkeypatch.setenv("GENTLE_STREAM_AUDIO_FACTORY", "tests.test_daemon:FakeAudio")
+    monkeypatch.setenv("GENTLE_STREAM_DEVICE_QUERY", "tests.test_daemon:fake_devices")
+    monkeypatch.setenv("GENTLE_STREAM_FAKE_AUDIO_LOG", str(root / "audio.log"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "config"))     # the remembered device stays in here
     run = root / "gentle-stream"
     try:
         yield run
@@ -101,8 +132,10 @@ def runtime(monkeypatch):
             pass
         finally:
             for pid in pids:
-                if alive(pid):
+                try:
                     os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:   # it stopped on its own
+                    pass
             shutil.rmtree(root, ignore_errors=True)
 
 
@@ -277,6 +310,113 @@ def test_a_stopped_player_makes_polling_fail_and_controls_harmless(runtime):
     watcher.close()                                 # quitting afterwards is harmless too
 
 
+# ------------------------------------------------------------ output device
+def opened_devices(run):
+    """The device of every stream the player opened, in order ("None" is the system default)."""
+    return (run.parent / "audio.log").read_text().split()
+
+
+def remembered(run):
+    return json.loads((run.parent / "config" / "gentle-stream" / "audio.json").read_text())["device"]
+
+
+def test_with_no_device_chosen_the_player_uses_the_system_default(runtime):
+    from gentle_stream import client
+
+    player = client.ensure()
+    assert (player.device, player.device_missing) == (None, None)
+    assert opened_devices(runtime) == ["None"]
+
+
+def test_the_player_lists_the_output_devices(runtime):
+    from gentle_stream import client
+    from gentle_stream.audio_devices import Device
+
+    assert client.ensure().devices() == [Device(1, "MacBook Pro Speakers", True),
+                                         Device(2, "Studio Display Speakers", False),
+                                         Device(3, "BlackHole 2ch", False)]
+
+
+def test_set_device_switches_live_and_is_remembered(runtime):
+    from gentle_stream import client
+
+    player = client.ensure()
+    piece = player.now.piece
+    player.set_device("studio")
+    assert player.device == "Studio Display Speakers" and player.playing
+    assert opened_devices(runtime) == ["None", "2"]
+    assert remembered(runtime) == "Studio Display Speakers"
+    bar = player.now.bar
+    wait_for(lambda: player.spectrum(8) is not None and player.now.bar > bar)    # the new stream plays
+    assert player.now.piece == piece                                            # the same piece goes on
+    player.set_device(None)
+    assert player.device is None and opened_devices(runtime)[-1] == "None"
+    assert remembered(runtime) is None
+
+
+def test_the_remembered_device_is_used_by_the_next_player(runtime):
+    from gentle_stream import client
+
+    client.ensure().set_device(1)
+    client.connect().close()
+    player = client.ensure()
+    assert (player.device, player.device_missing) == ("MacBook Pro Speakers", None)
+    assert opened_devices(runtime)[-1] == "1"
+
+
+def test_a_remembered_device_that_is_gone_falls_back_to_the_system_default(runtime):
+    from gentle_stream import client
+
+    config = runtime.parent / "config" / "gentle-stream"
+    config.mkdir(parents=True)
+    (config / "audio.json").write_text('{"device": "USB DAC"}')
+    player = client.ensure()
+    assert (player.device, player.device_missing) == (None, "USB DAC")
+    assert opened_devices(runtime) == ["None"]
+
+
+def test_an_unknown_device_is_refused_and_nothing_changes(runtime):
+    from gentle_stream import client
+
+    player = client.ensure()
+    with pytest.raises(client.PlayerError) as error:
+        player.set_device("nope")
+    assert str(error.value) == "no audio output device matches “nope” (run gentle-stream devices to list them)"
+    with pytest.raises(client.PlayerError, match="matches several audio output devices"):
+        player.set_device("speakers")
+    player.spectrum(8)
+    assert player.device is None and player.playing and opened_devices(runtime) == ["None"]
+    assert not (runtime.parent / "config" / "gentle-stream" / "audio.json").exists()
+
+
+def test_a_device_that_cannot_be_opened_keeps_the_music_on_the_old_one(runtime):
+    from gentle_stream import client
+
+    player = client.ensure()
+    player.set_device("studio")
+    with pytest.raises(client.PlayerError) as error:
+        player.set_device("blackhole")
+    assert str(error.value) == "cannot open the audio output: Device unavailable"
+    player.spectrum(8)
+    assert player.device == "Studio Display Speakers" and player.playing
+    assert remembered(runtime) == "Studio Display Speakers"
+    bar = player.now.bar
+    wait_for(lambda: player.spectrum(8) is not None and player.now.bar > bar)
+
+
+def test_ctl_actions_still_work_after_switching_the_device(runtime, capsys):
+    from gentle_stream import client
+
+    player = client.ensure()
+    player.set_device("studio")
+    assert run_ctl(capsys, "pause") == (0, "", "")
+    assert json.loads(run_ctl(capsys, "status")[1])["playing"] is False
+    assert run_ctl(capsys, "toggle") == (0, "", "")
+    assert run_ctl(capsys, "next") == (0, "", "")
+    assert json.loads(run_ctl(capsys, "status")[1])["playing"] is True
+    assert run_ctl(capsys, "stop") == (0, "", "")
+
+
 # ------------------------------------------------------------ ctl
 @pytest.mark.parametrize("action", ["play", "pause", "toggle", "next", "stop"])
 def test_ctl_without_a_player_says_nothing_is_playing(runtime, capsys, action):
@@ -353,9 +493,9 @@ def test_ctl_json_mood_queues_the_style(runtime, capsys, monkeypatch):
         def __init__(self, binary=None, model=None):
             self.calls = []
 
-        def interpret(self, mood, current):
-            self.calls.append((mood, current))
-            return Style.from_dict({"name": "Summer Storm", "genre": "jazz", "mood": mood}, current)
+        def compose(self, mood, current, recent=()):
+            self.calls.append((mood, current, recent))
+            return Style.from_dict({"name": "Summer Storm", "genre": "jazz", "mood": mood}, current), None
 
     shell = FakeShell()
     monkeypatch.setattr("gentle_stream.bridge.GentleShell", lambda binary=None, model=None: shell)
@@ -367,6 +507,7 @@ def test_ctl_json_mood_queues_the_style(runtime, capsys, monkeypatch):
     assert data["ok"] is True and data["mood"] == "storm"
     assert data["name"] == "Summer Storm" and data["genre"] == "jazz"
     assert shell.calls[0][0] == "storm"
+    assert shell.calls[0][2] == (Style().brief(),)             # what the player played, to write something else
 
     watcher = client.connect()
     wait_for(lambda: watcher.spectrum(8) is not None and watcher.style.name == "Summer Storm", timeout=20)
@@ -393,3 +534,93 @@ def test_ctl_json_start_attaches_or_starts_the_player(runtime, capsys):
     assert checker.pid == pid                        # no second player
     checker.close()
     wait_for(lambda: not alive(pid))
+
+
+# ------------------------------------------------------------ saved pieces over the socket
+def test_the_state_answers_how_to_play_the_audible_piece_again(runtime):
+    from importlib.metadata import version
+
+    from gentle_stream import client
+
+    player = client.ensure()
+    now = player.request("state")["now"]
+    assert list(now) == ["style", "piece", "bar", "seed", "engine", "playlist", "groove", "grooves"]
+    assert type(now["seed"]) is int and now["engine"] == version("gentle-stream") and now["playlist"] is None
+    player.request("play_piece", style=now["style"], seed=now["seed"])
+    wait_for(lambda: player.request("state")["now"]["piece"] > now["piece"])
+    again = player.request("state")["now"]
+    assert (again["style"], again["seed"]) == (now["style"], now["seed"])
+
+
+def test_a_playlist_is_played_over_the_socket(runtime):
+    from gentle_stream import client
+
+    player = client.ensure()
+    pieces = [{"style": Style(name="One").to_dict(), "seed": 1}, {"style": Style(name="Two").to_dict(), "seed": 2}]
+    player.request("play_playlist", name="Night", pieces=pieces)
+    wait_for(lambda: player.request("state")["now"]["playlist"] == "Night")
+    now = player.request("state")["now"]
+    assert (now["style"]["name"], now["seed"]) == ("One", 1)
+
+
+@pytest.mark.parametrize("cmd, args", [
+    ("play_piece", {"style": {}, "seed": -1}), ("play_piece", {"style": {}, "seed": True}),
+    ("play_piece", {"style": {}, "seed": "7"}), ("play_piece", {"style": [], "seed": 7}),
+    ("play_piece", {"style": {}}), ("play_playlist", {"name": "Night", "pieces": []}),
+    ("play_playlist", {"name": "Night", "pieces": [{"style": {}}]}), ("play_playlist", {"name": 3, "pieces": [{}]}),
+])
+def test_a_malformed_piece_is_refused_and_the_music_goes_on(runtime, cmd, args):
+    from gentle_stream import client
+
+    player = client.ensure()
+    seed = player.request("state")["now"]["seed"]
+    with pytest.raises(client.PlayerError, match="bad request"):
+        player.request(cmd, **args)
+    now = player.request("state")["now"]
+    assert (now["seed"], now["piece"]) == (seed, 1)
+
+
+# ------------------------------------------------------------ grooves
+def test_the_state_answers_the_groove_and_the_choices_and_sets_one(runtime, capsys):
+    from gentle_stream import client
+    from gentle_stream.genres import REGISTRY
+
+    player = client.ensure()
+    now = player.request("state")["now"]
+    grooves = [{"name": n, "description": g.description} for n, g in REGISTRY["lofi"].grooves.items()]
+    assert now["groove"] is None and now["grooves"] == grooves
+    code, out, err = run_ctl_json(capsys, ["groove", "half-time"])
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {"ok": True, "genre": "lofi", "groove": "half-time", "grooves": grooves}
+    wait_for(lambda: player.request("state")["now"]["groove"] == "half-time")
+    later = player.request("state")["now"]
+    assert (later["seed"], later["piece"]) == (now["seed"], now["piece"])        # the same piece goes on
+    assert later["style"] == {**now["style"], "groove": "half-time"}
+    assert json.loads(run_ctl_json(capsys, ["grooves"])[1])["groove"] == "half-time"
+    with pytest.raises(client.PlayerError, match="bad request: lofi has no groove 'polka'"):
+        player.request("set_groove", groove="polka")
+    player.set_style(Style(genre="jazz"))
+    wait_for(lambda: player.request("state")["now"]["style"]["genre"] == "jazz")
+    now = player.request("state")["now"]
+    assert (now["groove"], now["grooves"]) == (None, [])
+
+
+# ------------------------------------------------------------ written songs over the socket
+def test_a_song_is_adjusted_where_it_is_and_the_state_answers_the_last_pieces(runtime):
+    from dataclasses import replace
+
+    from gentle_stream import client
+    from tests.test_song import SCORE, SONG
+
+    player = client.ensure()
+    style = Style.from_dict({"name": "Mine", "bpm": 140, "song": SCORE})
+    player.set_style(style)
+    wait_for(lambda: player.request("state")["now"]["style"]["name"] == "Mine")
+    before = player.request("state")
+    assert before["now"]["style"]["song"] == SONG.to_dict()
+    assert before["recent"][-1] == style.brief()
+    player.set_style(replace(style, drums="none"))
+    wait_for(lambda: player.request("state")["now"]["style"]["drums"] == "none")
+    now = player.request("state")["now"]
+    assert (now["seed"], now["piece"], now["style"]["song"]) == (before["now"]["seed"], before["now"]["piece"], SONG.to_dict())
+    assert now["bar"] >= before["now"]["bar"]

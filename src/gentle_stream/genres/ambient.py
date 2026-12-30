@@ -15,7 +15,7 @@ import numpy as np
 from ..composer import Chord
 from ..samples import Program
 from ..synth import SR, bp, lp, mtof
-from .base import Genre, Master
+from .base import Genre, Master, song_chords
 from .lofi import Instruments as LofiInstruments
 
 TABLE = 4096
@@ -155,6 +155,9 @@ class AmbientGenre(Genre):
     bpm = (50, 80)
     modes = ("lydian", "major", "dorian", "minor")
     voices = {"piano": "soft distant piano", "rhodes": "celesta", "nylon": "harp", "pad": "slow evolving pad"}
+    lead_rate = 4
+    plays_song = ("a slow melody, harmony, form, comp over the pads and a sustained bass; no drums: leave them out and write "
+                  "long notes and chords of one or two bars")
 
     def instruments(self, rng, sr, sampled):
         return Voices(rng, sr) if sampled is None else SampledVoices(sampled, rng, sr)
@@ -185,12 +188,18 @@ class AmbientGenre(Genre):
         # air: overlapping Hann-windowed hiss, one window per bar, two bars long
         add(v.air(2 * BAR), 0, 0.0, 0.006 + 0.006 * e)
         # pad bed: each chord swells in over its span and rings into the next; a passing chord takes beats 3-4
+        song = p.song
         spans = [(0.0, BAR if p.passing is None else 2 * B, p.chord)]
         if p.passing is not None:
             spans.append((2 * B, 2 * B, p.passing))
         tops = []
         for t0, dur, ch in spans:
             vc = piece.voice([x + k for x in ch.tones]); piece.center = float(np.mean(vc))
+            tops.append((t0, dur, sorted(vc, reverse=True)))
+            if "chords" not in p.layers:
+                continue
+            if song is not None:
+                vc = song.clear(vc, t0 / B)
             root = 43 + (piece.ton + ch.tones[0] + k - 43) % 12
             notes = [root] + vc
             for i, m in enumerate(notes):
@@ -198,18 +207,24 @@ class AmbientGenre(Genre):
                     0.5 if i else 0.4)
             if s.chords == "pad" and not quiet:   # a halo an octave above the top voice
                 add(v.pad(vc[-1] + 12, dur, 0.4), t0, 0.4, 0.22)
-            tops.append((t0, dur, sorted(vc, reverse=True)))
         # chord colour: a slow broken chord, thinner under the lead and in the quiet sections
-        if s.chords != "pad":
+        if s.chords != "pad" and "chords" in p.layers:
             fn = {"piano": v.piano, "rhodes": v.celesta, "nylon": v.harp}[s.chords]
             up = 12 if s.chords == "rhodes" else 0
-            shape = st["arp"][:1] if lead or quiet or e < 0.4 else st["arp"]
+            if song is not None and song.comp:   # the song's own figure
+                for hit, notes in song_chords(p, lambda c: sorted(piece.voice(list(c.tones)))):
+                    for i, m in enumerate(notes):
+                        add(fn(m + up, max(hit.length, 1) * B, 0.35 + 0.2 * hit.velocity), hit.beat * B + 0.02 * i,
+                            (0.35, -0.35)[(hit.voice or i) % 2], 0.1 if hit.voice is None else 0.14)
+            shape = () if song is not None and song.comp else st["arp"][:1] if lead or quiet or e < 0.4 else st["arp"]
             for beat, idx in shape:
                 t0, _, vc = tops[-1] if len(tops) > 1 and beat >= 2 else tops[0]
                 m = vc[min(idx, len(vc) - 1)] + up
                 add(fn(m, 2 * B, 0.5), beat * B, (0.35, -0.35)[idx % 2], 0.16)
         # bass: one sustained sub note per chord
         subs = [p.bass[0]] + ([n for n in p.bass if n.beat == 2][:1] if p.passing is not None else [])
+        if "bass" not in p.layers:
+            subs = []
         for i, n in enumerate(subs):
             end = subs[i + 1].beat if i + 1 < len(subs) else 4
             add(v.sub(n.midi, (end - n.beat) * B), n.beat * B, 0, 0.07 if p.section == "breakdown" else 0.1)
@@ -218,7 +233,7 @@ class AmbientGenre(Genre):
             fn = {"piano": v.piano, "rhodes": v.celesta, "nylon": v.harp, "pad": v.glass}[s.lead]
             dense = s.lead_density >= 0.67
             for n in p.melody:
-                if n.beat not in (0, 2) and not (dense and n.beat == int(n.beat) and n.length >= 1):
+                if song is None and n.beat not in (0, 2) and not (dense and n.beat == int(n.beat) and n.length >= 1):
                     continue
                 m = n.midi
                 while s.lead == "rhodes" and m < 72:

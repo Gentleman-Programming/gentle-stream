@@ -194,7 +194,7 @@ class ChiptuneGenre(Genre):
                 add(ins.kick(), kb * B, 0, 0.22 * dg)
             if busy:
                 add(ins.kick(), 3.5 * B, 0, 0.16 * dg)
-            fill = full and s.drums != "soft" and p.section_bar == SECTION_BARS.get(p.section, 0) - 1
+            fill = full and s.drums != "soft" and p.section_bar == (p.bars or SECTION_BARS.get(p.section, 0)) - 1
             for sb in ((1, 3) if full else (2,)):
                 if not (fill and sb == 3):
                     add(ins.snare(), sb * B, 0.1, 0.20 * dg)
