@@ -241,6 +241,13 @@ def _check_voices(v):
         assert np.all(np.isfinite(x)) and 0.001 < np.max(np.abs(x)) < 2
 
 
+def test_the_brush_swirl_is_finite_at_every_tempo():
+    """Its last sine can round below zero, which a fractional power turns into NaN (88 and 96 bpm, among others)."""
+    swirl = JAZZ.instruments(np.random.default_rng(0), SR, None).swirl
+    broken = [bpm for bpm in range(50, 141) if not np.isfinite(swirl(2 * 60 / bpm)).all()]
+    assert broken == []
+
+
 def test_procedural_voices():
     _check_voices(JAZZ.instruments(np.random.default_rng(0), SR, None))
 
